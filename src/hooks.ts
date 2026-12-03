@@ -8,7 +8,6 @@ import {
 } from "./modules/examples";
 import { getString, initLocale } from "./utils/locale";
 import { registerPrefsScripts } from "./modules/preferenceScript";
-import { createZToolkit } from "./utils/ztoolkit";
 import { config } from "../package.json";
 import { registerCustomFields } from "./modules/fields";
 
@@ -26,12 +25,12 @@ async function onStartup() {
   registerCustomFields();
   await BasicExampleFactory.initPrefs();
 
-  
   // await UIExampleFactory.registerExtraColumn(); // 不能正确显示标题, 但是可以显示内容
-  
+
   await UIExampleFactory.registerExtraColumnWithCustomCell(); // 自定义的列, 类似registerExtraColumn, 但可以自定义显示的内容以及正确显示标题
   UIExampleFactory.registerItemPaneCustomInfoRow();
-
+  UIExampleFactory.registerRightClickMenuPopup();
+  UIExampleFactory.registerRightClickMenuItem();
 
   await Promise.all(
     Zotero.getMainWindows().map((win) => onMainWindowLoad(win)),
@@ -39,32 +38,23 @@ async function onStartup() {
 }
 
 async function onMainWindowLoad(win: Window): Promise<void> {
-  // Create ztoolkit for every window
-  addon.data.ztoolkit = createZToolkit();
-
   // @ts-ignore This is a moz feature
   win.MozXULElement.insertFTLIfNeeded(
     `${addon.data.config.addonRef}-mainWindow.ftl`,
   );
 
-  UIExampleFactory.registerWindowMenuWithSeparator(); // 分割线
-  UIExampleFactory.registerRightClickMenuPopup(); // 二级菜单
-  UIExampleFactory.registerRightClickMenuItem(); // (改为二级菜单了,简单的一个分类操作)
-  UIExampleFactory.registerWindowMenuWithSeparator(); // 分割线
   if (Zotero.Prefs.get(config.addonRef + ".autorunabbrauto")) {
     ztoolkit.log(`--------- auto run abbrauto ---------`);
     await HelperAbbrFactory.JA_transferAllItemsToCustomFieldStart(); // 根据item的类型, 把所有类似 publicationTitle 的字段转移到 自定义字段 itemBoxRowabbr 上
+  } else {
+    ztoolkit.log(`--------- not auto run abbrauto ----------`);
+    // ztoolkit.log 可以输出多个参数, 如:  ztoolkit.log("ssssssss", "ssssssss") ,多个参数会自动用空格拼接,这样有时候很方便.
+    //, 而 Zotero.debug 只能输出一个参数
   }
-  else {
-      ztoolkit.log(`--------- not auto run abbrauto ----------`);
-      // ztoolkit.log 可以输出多个参数, 如:  ztoolkit.log("ssssssss", "ssssssss") ,多个参数会自动用空格拼接,这样有时候很方便.
-      //, 而 Zotero.debug 只能输出一个参数
-  }
-    //addon.hooks.onDialogEvents("dialogExample");
+  //addon.hooks.onDialogEvents("dialogExample");
 }
 
 async function onMainWindowUnload(win: Window): Promise<void> {
-  ztoolkit.unregisterAll();
   addon.data.dialog?.window?.close();
 }
 
@@ -115,7 +105,6 @@ async function onPrefsEvent(type: string, data: { [key: string]: any }) {
       return;
   }
 }
-
 
 async function onDialogEvents(type: string, event: Event) {
   switch (type) {

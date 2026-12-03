@@ -1,7 +1,7 @@
 {
   "name": "zotero-journalabbr",
   "type": "module",
-  "version": "0.7.15",
+  "version": "0.7.16",
   "description": "The plug-in updates journal abbreviations and adds or removes abbr tags!",
   "config": {
     "addonName": "zotero-journalabbr",
@@ -12,13 +12,13 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/zoushucai/zotero-journalabbr.git"
+    "url": "git+https://github.com/AIxBits/zotero-journalabbr.git"
   },
   "author": "zoushucai",
   "bugs": {
-    "url": "https://github.com/zoushucai/zotero-journalabbr/issues"
+    "url": "https://github.com/AIxBits/zotero-journalabbr/issues"
   },
-  "homepage": "https://github.com/zoushucai/zotero-journalabbr#readme",
+  "homepage": "https://github.com/AIxBits/zotero-journalabbr#readme",
   "license": "AGPL-3.0-or-later",
   "scripts": {
     "start": "zotero-plugin serve",
@@ -30,7 +30,7 @@
     "update-deps": "npm update --save"
   },
   "dependencies": {
-    "zotero-plugin-toolkit": "^4.1.2"
+    "zotero-plugin-toolkit": "^5.2.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",
