@@ -14,7 +14,7 @@ process.chdir(__dirname);
 console.log("更改后的工作目录:" + process.cwd());
 
 // // 1. 加载 data.js
-// file = '../src/modules/data.ts'
+// file = '/Users/zsc/Desktop/mygithub/zotero-journalabbr/src/modules/data.ts'
 // // // 把 file 拷贝到当前目录
 // destFile = './data.js';
 // fs.copyFileSync(file, destFile);

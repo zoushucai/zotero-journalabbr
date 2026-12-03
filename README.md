@@ -5,9 +5,8 @@
 
 - 内置缩写表不一定准确, 导出数据以后需要仔细检查, 数据源来源[zoushucai/journalmerge](https://github.com/zoushucai/journalmerge)
 
-- 此 fork 基于 [zoushucai/zotero-journalabbr](https://github.com/zoushucai/zotero-journalabbr)，保留原作者署名和 AGPL 许可证。
-- 本 fork 的 0.7.16 版适配 Zotero 10.0.x，兼容性声明范围为 Zotero 8.0–10.0.\*。已在 Zotero 10.0.9 独立环境验证主要功能；未直接在 10.0.8 上实测。安装与构建说明见 [COMPATIBILITY.md](./COMPATIBILITY.md)。
-- Zotero 7 用户请使用上游版本；Zotero 6 用户可使用上游 Release 0.6.\*。
+- 0.7.16 版适配 Zotero 10.0.x，兼容性声明范围为 Zotero 8.0–10.0.\*。已在 Zotero 10.0.9 独立环境验证主要功能；未直接在 10.0.8 上实测。安装与构建说明见 [COMPATIBILITY.md](./COMPATIBILITY.md)。
+- Zotero 7 用户请使用此前的 0.7.x 版本；Zotero 6 用户可使用 Release 0.6.\*。
 
 - **[详细功能介绍](./introduce.md)**
 

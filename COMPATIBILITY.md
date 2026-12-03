@@ -1,7 +1,6 @@
-# Zotero 10 适配版
+# Zotero 10 适配说明
 
-基于 [zoushucai/zotero-journalabbr](https://github.com/zoushucai/zotero-journalabbr) 0.7.15 制作的非官方适配版本，版本号 0.7.16。
-此 fork 维护于 [AIxBits/zotero-journalabbr](https://github.com/AIxBits/zotero-journalabbr)。
+0.7.16 版将 0.7.15 使用的旧工具库及菜单接口迁移到新版 Zotero。
 目标版本为 Zotero 10.0.x（包括 10.0.8）；兼容性声明范围为 `8.0`–`10.0.*`。
 
 ## 修改
@@ -37,4 +36,4 @@ npm run build
 
 生成的安装包位于 .scaffold/build/zotero-journalabbr.xpi。
 
-上游源码与本地修改均保留原 AGPL-3.0-or-later 许可证。
+本项目使用 AGPL-3.0-or-later 许可证。

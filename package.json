@@ -12,13 +12,13 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AIxBits/zotero-journalabbr.git"
+    "url": "git+https://github.com/zoushucai/zotero-journalabbr.git"
   },
   "author": "zoushucai",
   "bugs": {
-    "url": "https://github.com/AIxBits/zotero-journalabbr/issues"
+    "url": "https://github.com/zoushucai/zotero-journalabbr/issues"
   },
-  "homepage": "https://github.com/AIxBits/zotero-journalabbr#readme",
+  "homepage": "https://github.com/zoushucai/zotero-journalabbr#readme",
   "license": "AGPL-3.0-or-later",
   "scripts": {
     "start": "zotero-plugin serve",
