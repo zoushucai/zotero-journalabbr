@@ -167,3 +167,42 @@
       preprint         ---  repository       ---->  repository (abbr)
       bookSection      ---  publisher        ---->  publisher (abbr)
       ```
+
+#### 自定义会议缩写与年份（#38）
+
+词典 CSV 使用两列，不需要表头。会议论文优先匹配「会议名称」；没找到映射时再匹配「论文集名称」。名称里有逗号时，用双引号包住。缩写中的年份、前后顺序由第二列决定，不会自动从「日期」字段拼接：
+
+```csv
+Pattern Recognition,P. Recognit.
+2024 IEEE International Solid-State Circuits Conference (ISSCC),ISSCC 2024
+"Research, Systems and Design",RSD
+```
+
+期刊论文会同步到 Zotero 的「刊名简称」和插件的 `abbr`；会议论文没有原生「刊名简称」，只写插件的 `abbr`，不改会议名、论文集名或日期。自动填充不会用全名覆盖已有的 `abbr`。
+
+如果年份已经在会议名称里，可以用独立的「正则替换」JSON 文件（规则数组，不是设置里的 JSON 词典）捕获它。JSON 文件里的正则反斜杠要写成两个；以下两条可以放在同一个文件中：
+
+```json
+[
+  {
+    "itemType": "conferencePaper",
+    "searchField": "conferenceName",
+    "replaceField": "abbr",
+    "methodName": "replace",
+    "searchType": "regex",
+    "searchString": "/^([0-9]{4})\\s+IEEE\\s+International\\s+Solid[-\\s]+State\\s+Circuits\\s+Conference\\s*[-–]?\\s*\\((ISSCC)\\)$/i",
+    "replaceType": "regex",
+    "replaceString": "$2 $1"
+  },
+  {
+    "itemType": "conferencePaper",
+    "searchField": "conferenceName",
+    "replaceField": "abbr",
+    "methodName": "replace",
+    "searchType": "regex",
+    "searchString": "/^([0-9]{4})\\s+International\\s+Conference\\s+on\\s+Solid[-\\s]+State\\s+Sensors\\s+and\\s+Actuators\\s*\\((Transducers)\\)$/i",
+    "replaceType": "regex",
+    "replaceString": "$2 $1"
+  }
+]
+```
