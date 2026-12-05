@@ -241,11 +241,20 @@ class replaceHandle {
         : searchString;
     if (!searchvar) return -654321;
     if (methodName === "match") {
-      const matchcontent = text[methodName](searchvar) || "";
+      const matchcontent = text[methodName](searchvar);
+      if (!matchcontent) return null;
       if (Array.isArray(matchcontent) && matchcontent.length > 1)
         return matchcontent.join(" ");
       return matchcontent.toString();
     } else if (methodName === "replace") {
+      // A miss must leave the destination as-is, even if it differs from the source.
+      // Reset lastIndex so testing global expressions doesn't affect replacement.
+      const found =
+        typeof searchvar === "string"
+          ? text.includes(searchvar)
+          : searchvar.test(text);
+      if (searchvar instanceof RegExp) searchvar.lastIndex = 0;
+      if (!found) return null;
       let replacevar;
       if (replaceType === "regex" || replaceType === "string") {
         replacevar = replaceString;
@@ -288,8 +297,8 @@ class replaceHandle {
             // ztoolkit.log("-----------------------------------------------")
             searchFieldContent =
               String(
-                ztoolkit.ExtraField.getExtraField(item, "itemBoxRowabbr"),
-              ) || "";
+                ztoolkit.ExtraField.getExtraField(item, "itemBoxRowabbr") ?? "",
+              );
           } else {
             searchFieldContent = String(item.getField(m_entry.searchField));
           }
@@ -305,6 +314,7 @@ class replaceHandle {
           if (replaceContent === -654321) {
             break;
           }
+          if (replaceContent === null) continue;
 
           if (m_entry.replaceField === "abbr") {
             const selectExtraField = "itemBoxRowabbr";
