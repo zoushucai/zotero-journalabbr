@@ -904,8 +904,9 @@ export class HelperAbbrFactory {
       removetagsname, // "amytest2","amytest"
       getString("prompt-success-updatejournal-user-info"),
       getString("prompt-error-updatejournal-user-info"),
-      true,
+      isshowinfo,
       selectedItems,
+      true, // Sync custom mappings to abbr; conferences have no native Journal Abbr.
     );
   }
 
@@ -1022,7 +1023,7 @@ export class HelperAbbrFactory {
     await this.JA_update_UseUserData(isshowinfo, selectedItems); // 使用自定义数据集, 会提示用户选择文件,如果出错,可以忽略
 
     try {
-      await Selected.transferAllItemsToCustomField(selectedItems);
+      await Selected.transferAllItemsToCustomField(selectedItems, true);
     } catch (error) {
       ztoolkit.log(`journalabbr error: ${error}`);
     }

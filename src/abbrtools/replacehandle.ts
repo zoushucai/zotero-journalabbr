@@ -1,7 +1,4 @@
-import {
-  Basefun, // 基础的选择函数
-  FeildExport,
-} from "./baseselect";
+import { Basefun } from "./baseselect";
 
 const ItemType = [
   "attachment-file",
@@ -211,9 +208,11 @@ class replaceHandle {
     replaceString: string,
   ) {
     // 简单验证一下输入的参数是否合法, 注意:  replaceString 可以为空, 即 replaceString === ""
-    if (!text || !searchType || !searchString || !replaceType) {
+    if (!searchType || !searchString || !replaceType) {
       return -654321;
     }
+
+    if (!text) return null;
 
     // 定义替换方式的对象映射
     const replaceMethods = {
@@ -279,11 +278,10 @@ class replaceHandle {
     const selectedItems = Basefun.filterSelectedItems();
     if (!selectedItems) return;
 
-    const ruleItemCount = selectedItems.length;
     const addTagsSet = new Set(addtagsname.map((tag) => tag.trim()));
     const removeTagsSet = new Set(removetagsname.map((tag) => tag.trim()));
 
-    const tagOperations = selectedItems.map(async (item, i) => {
+    const tagOperations = selectedItems.map(async (item) => {
       const itemTags = item.getTags(); // 缓存标签信息
       const itemType = item.itemType;
 
@@ -292,15 +290,26 @@ class replaceHandle {
         if (m_entry.itemType !== itemType) continue;
 
         try {
+          // Conference papers have no native Journal Abbr destination. Skip
+          // that rule without preventing a later rule from writing to abbr.
+          if (
+            m_entry.replaceField === "journalAbbreviation" &&
+            !Zotero.Utilities.fieldIsValidForType(
+              "journalAbbreviation",
+              itemType,
+            )
+          )
+            continue;
           let searchFieldContent = "";
           if (m_entry.searchField === "abbr") {
             // ztoolkit.log("-----------------------------------------------")
-            searchFieldContent =
-              String(
-                ztoolkit.ExtraField.getExtraField(item, "itemBoxRowabbr") ?? "",
-              );
+            searchFieldContent = String(
+              ztoolkit.ExtraField.getExtraField(item, "itemBoxRowabbr") ?? "",
+            );
           } else {
-            searchFieldContent = String(item.getField(m_entry.searchField));
+            searchFieldContent = String(
+              item.getField(m_entry.searchField) || "",
+            );
           }
           const replaceContent = await this.sreplace(
             searchFieldContent,
@@ -324,11 +333,11 @@ class replaceHandle {
             )?.trim();
 
             if (oldfieldValue !== replaceContent) {
-              // const fieldValue = FeildExport.getPublicationTitleForItemType(item);
-              ztoolkit.ExtraField.setExtraField(
+              await ztoolkit.ExtraField.setExtraField(
                 item,
                 selectExtraField,
-                replaceContent?.trim(),
+                replaceContent.trim(),
+                { save: false },
               );
             }
           } else {

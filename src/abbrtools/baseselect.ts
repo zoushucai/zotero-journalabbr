@@ -441,13 +441,13 @@ class Selected {
         filePath,
       )) as string;
       const lines = csvContent.trim().split("\n");
-      const data: { [key: string]: any } = {};
+      const data: { [key: string]: any } = Object.create(null);
       const errors: any[] = [];
 
       await Promise.all(
         lines.map(async (line, i) => {
-          const currentLine = line.split(delimiter);
-          if (currentLine.length != 2) {
+          const currentLine = StringUtil.splitMappingRow(line, delimiter);
+          if (currentLine?.length !== 2) {
             errors.push(i + 1);
             return;
           }
@@ -513,6 +513,7 @@ class Selected {
     errorinfo: string,
     showInfo: boolean,
     selectedItems?: Array<Zotero.Item>,
+    syncCustomAbbr = false,
   ): Promise<void> {
     await Basefun.processSelectedItemsWithPromise(
       SelectedWithHandler.updateJournalAbbrHandler(
@@ -521,6 +522,7 @@ class Selected {
         newField,
         addtagsname,
         removetagsname,
+        syncCustomAbbr,
       ),
       successinfo,
       errorinfo,
@@ -847,6 +849,7 @@ class Selected {
    */
   static async transferAllItemsToCustomField(
     selectedItems?: Array<Zotero.Item>,
+    preserveExisting = false,
   ) {
     try {
       if (!selectedItems) {
@@ -864,7 +867,11 @@ class Selected {
             item,
             selectExtraField,
           )?.trim();
-          if (newfieldvalue && newfieldvalue !== oldfieldvalue) {
+          if (
+            newfieldvalue &&
+            newfieldvalue !== oldfieldvalue &&
+            !(preserveExisting && oldfieldvalue)
+          ) {
             await ztoolkit.ExtraField.setExtraField(
               item,
               selectExtraField,
@@ -974,43 +981,54 @@ class SelectedWithHandler {
     newField: string,
     addtagsname: string[],
     removetagsname: string[],
+    syncCustomAbbr = false,
   ) {
-    return async (item: any) => {
-      let currentjournal;
-      let currentabbr;
-      if (oldField === "itemBoxRowabbr") {
-        currentjournal = await ztoolkit.ExtraField.getExtraField(
-          item,
-          oldField,
-        );
-      } else {
-        currentjournal = await item.getField(oldField);
+    return async (item: Zotero.Item) => {
+      const extraKey = "itemBoxRowabbr";
+      const isCustomConference =
+        syncCustomAbbr && item.itemType === "conferencePaper";
+      // Conference papers have no native Journal Abbr field. Match the name
+      // first, and try the proceedings title if the name has no custom mapping.
+      const sources = isCustomConference
+        ? [item.getField("conferenceName"), item.getField("proceedingsTitle")]
+        : [
+            oldField === extraKey
+              ? ztoolkit.ExtraField.getExtraField(item, oldField)
+              : item.getField(oldField),
+          ];
+      let abbreviation: string | undefined;
+      for (const source of sources) {
+        if (typeof source !== "string") continue;
+        const key = source.trim().toLowerCase().replace(/\s+/g, " ");
+        if (!key || !Object.hasOwn(data, key) || typeof data[key] !== "string") {
+          continue;
+        }
+        abbreviation = data[key].trim();
+        if (abbreviation) break;
       }
+      if (!abbreviation) return false;
 
-      if (newField === "itemBoxRowabbr") {
-        currentabbr = await ztoolkit.ExtraField.getExtraField(item, newField);
-      } else {
-        currentabbr = await item.getField(newField);
+      let changed = false;
+      if (
+        !isCustomConference &&
+        newField !== extraKey &&
+        item.getField(newField)?.trim() !== abbreviation
+      ) {
+        item.setField(newField, abbreviation);
+        changed = true;
       }
-
-      if (!currentjournal) {
-        return false;
-      }
-
-      const journalKey = currentjournal
-        .trim()
-        .toLowerCase()
-        .replace(/\s+/g, " ")
-        .trim();
-      const data_in_journal = data[journalKey]?.trim();
-      if (!journalKey || !data_in_journal) {
-        return false;
-      }
-
-      const isIdentical = currentabbr?.trim() === data_in_journal.trim();
-      if (!isIdentical) {
-        // not identical, update
-        item.setField(newField, data_in_journal);
+      if (
+        newField === extraKey ||
+        isCustomConference ||
+        (syncCustomAbbr && item.itemType === "journalArticle")
+      ) {
+        const existing = ztoolkit.ExtraField.getExtraField(item, extraKey);
+        if (existing?.trim() !== abbreviation) {
+          await ztoolkit.ExtraField.setExtraField(item, extraKey, abbreviation, {
+            save: false,
+          });
+          changed = true;
+        }
       }
 
       // 1. 先获取当前条目的标签 ,
@@ -1027,7 +1045,7 @@ class SelectedWithHandler {
       tagsToRemove.forEach((tag) => item.removeTag(tag));
       tagsToAdd.forEach((tag) => item.addTag(tag));
 
-      if (tagsToRemove.length > 0 || tagsToAdd.length > 0 || !isIdentical) {
+      if (tagsToRemove.length > 0 || tagsToAdd.length > 0 || changed) {
         // 当前条目的标签发生了变化, 或者当前条目的期刊缩写发生了变化, 则保存
         await item.saveTx();
       }

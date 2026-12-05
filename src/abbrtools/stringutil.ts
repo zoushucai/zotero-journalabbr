@@ -2,6 +2,41 @@
 // 也不知道取什么类名
 
 class StringUtil {
+  // The mapping format is one row per line. Delimiters inside double-quoted
+  // cells are part of the title/abbreviation, not column breaks.
+  static splitMappingRow(line: string, delimiter: string) {
+    if (!delimiter) return null;
+    const cells: string[] = [];
+    let cell = "";
+    let quoted = false;
+    for (let i = 0; i < line.length; i++) {
+      const char = line[i];
+      if (char === '"' && (quoted || !cell.trim())) {
+        cell += char;
+        if (quoted && line[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          quoted = !quoted;
+        }
+      } else if (!quoted && line.startsWith(delimiter, i)) {
+        cells.push(cell);
+        cell = "";
+        i += delimiter.length - 1;
+      } else {
+        cell += char;
+      }
+    }
+    if (quoted) return null;
+    cells.push(cell);
+    return cells.map((value) =>
+      value.replace(
+        /^(\s*")([\s\S]*)("\s*)$/,
+        (_all, left, inner, right) => left + inner.replace(/""/g, '"') + right,
+      ),
+    );
+  }
+
   // 1. 删除字符串两边的空格, 以及删除成对的双引号或单引号
   static trimAndRemoveQuotes(str: string) {
     // 删除两边的空格, \s+ 是一个正则表达式，用于匹配一个或多个空白字符，
