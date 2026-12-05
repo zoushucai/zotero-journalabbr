@@ -1,0 +1,840 @@
+# One-off release preparation by Dot (OpenAI). Do not merge this branch.
+name: Prepare issue 38 release branch
+on:
+  push:
+    branches: [dot/prepare-issue38-0717]
+permissions:
+  contents: write
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c498cef509ef88ecb1fca522c3718dbb8cb36827
+      - name: Commit reviewed source on a separate branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch=dot/fix-issue38-0717
+          test "$(git rev-parse HEAD)" = c498cef509ef88ecb1fca522c3718dbb8cb36827
+          git switch -c "$branch"
+          patch="$RUNNER_TEMP/issue38-source.patch"
+          cat > "$patch" <<'ZOTERO_ISSUE_38_REVIEWED_PATCH'
+          diff --git a/introduce.md b/introduce.md
+          index 2e4a28d..9e5f824 100644
+          --- a/introduce.md
+          +++ b/introduce.md
+          @@ -167,3 +167,42 @@
+                 preprint         ---  repository       ---->  repository (abbr)
+                 bookSection      ---  publisher        ---->  publisher (abbr)
+                 ```
+          +
+          +#### 自定义会议缩写与年份（#38）
+          +
+          +词典 CSV 使用两列，不需要表头。会议论文优先匹配「会议名称」；没找到映射时再匹配「论文集名称」。名称里有逗号时，用双引号包住。缩写中的年份、前后顺序由第二列决定，不会自动从「日期」字段拼接：
+          +
+          +```csv
+          +Pattern Recognition,P. Recognit.
+          +2024 IEEE International Solid-State Circuits Conference (ISSCC),ISSCC 2024
+          +"Research, Systems and Design",RSD
+          +```
+          +
+          +期刊论文会同步到 Zotero 的「刊名简称」和插件的 `abbr`；会议论文没有原生「刊名简称」，只写插件的 `abbr`，不改会议名、论文集名或日期。自动填充不会用全名覆盖已有的 `abbr`。
+          +
+          +如果年份已经在会议名称里，可以用独立的「正则替换」JSON 文件（规则数组，不是设置里的 JSON 词典）捕获它。JSON 文件里的正则反斜杠要写成两个；以下两条可以放在同一个文件中：
+          +
+          +```json
+          +[
+          +  {
+          +    "itemType": "conferencePaper",
+          +    "searchField": "conferenceName",
+          +    "replaceField": "abbr",
+          +    "methodName": "replace",
+          +    "searchType": "regex",
+          +    "searchString": "/^([0-9]{4})\\s+IEEE\\s+International\\s+Solid[-\\s]+State\\s+Circuits\\s+Conference\\s*[-–]?\\s*\\((ISSCC)\\)$/i",
+          +    "replaceType": "regex",
+          +    "replaceString": "$2 $1"
+          +  },
+          +  {
+          +    "itemType": "conferencePaper",
+          +    "searchField": "conferenceName",
+          +    "replaceField": "abbr",
+          +    "methodName": "replace",
+          +    "searchType": "regex",
+          +    "searchString": "/^([0-9]{4})\\s+International\\s+Conference\\s+on\\s+Solid[-\\s]+State\\s+Sensors\\s+and\\s+Actuators\\s*\\((Transducers)\\)$/i",
+          +    "replaceType": "regex",
+          +    "replaceString": "$2 $1"
+          +  }
+          +]
+          +```
+          diff --git a/package-lock.json b/package-lock.json
+          index c99cd9e..2478f0a 100644
+          --- a/package-lock.json
+          +++ b/package-lock.json
+          @@ -1,12 +1,12 @@
+           {
+             "name": "zotero-journalabbr",
+          -  "version": "0.7.16",
+          +  "version": "0.7.17",
+             "lockfileVersion": 3,
+             "requires": true,
+             "packages": {
+               "": {
+                 "name": "zotero-journalabbr",
+          -      "version": "0.7.16",
+          +      "version": "0.7.17",
+                 "license": "AGPL-3.0-or-later",
+                 "dependencies": {
+                   "zotero-plugin-toolkit": "6.0.0"
+          diff --git a/package.json b/package.json
+          index 7a0c44e..30ad44a 100755
+          --- a/package.json
+          +++ b/package.json
+          @@ -1,7 +1,7 @@
+           {
+             "name": "zotero-journalabbr",
+             "type": "module",
+          -  "version": "0.7.16",
+          +  "version": "0.7.17",
+             "description": "The plug-in updates journal abbreviations and adds or removes abbr tags!",
+             "config": {
+               "addonName": "zotero-journalabbr",
+          diff --git a/src/abbrtools/baseselect.ts b/src/abbrtools/baseselect.ts
+          index 0400b3f..43a036c 100644
+          --- a/src/abbrtools/baseselect.ts
+          +++ b/src/abbrtools/baseselect.ts
+          @@ -441,13 +441,13 @@ class Selected {
+                   filePath,
+                 )) as string;
+                 const lines = csvContent.trim().split("\n");
+          -      const data: { [key: string]: any } = {};
+          +      const data: { [key: string]: any } = Object.create(null);
+                 const errors: any[] = [];
+           
+                 await Promise.all(
+                   lines.map(async (line, i) => {
+          -          const currentLine = line.split(delimiter);
+          -          if (currentLine.length != 2) {
+          +          const currentLine = StringUtil.splitMappingRow(line, delimiter);
+          +          if (currentLine?.length !== 2) {
+                       errors.push(i + 1);
+                       return;
+                     }
+          @@ -513,6 +513,7 @@ class Selected {
+               errorinfo: string,
+               showInfo: boolean,
+               selectedItems?: Array<Zotero.Item>,
+          +    syncCustomAbbr = false,
+             ): Promise<void> {
+               await Basefun.processSelectedItemsWithPromise(
+                 SelectedWithHandler.updateJournalAbbrHandler(
+          @@ -521,6 +522,7 @@ class Selected {
+                   newField,
+                   addtagsname,
+                   removetagsname,
+          +        syncCustomAbbr,
+                 ),
+                 successinfo,
+                 errorinfo,
+          @@ -847,6 +849,7 @@ class Selected {
+              */
+             static async transferAllItemsToCustomField(
+               selectedItems?: Array<Zotero.Item>,
+          +    preserveExisting = false,
+             ) {
+               try {
+                 if (!selectedItems) {
+          @@ -864,7 +867,11 @@ class Selected {
+                       item,
+                       selectExtraField,
+                     )?.trim();
+          -          if (newfieldvalue && newfieldvalue !== oldfieldvalue) {
+          +          if (
+          +            newfieldvalue &&
+          +            newfieldvalue !== oldfieldvalue &&
+          +            !(preserveExisting && oldfieldvalue)
+          +          ) {
+                       await ztoolkit.ExtraField.setExtraField(
+                         item,
+                         selectExtraField,
+          @@ -974,43 +981,54 @@ class SelectedWithHandler {
+               newField: string,
+               addtagsname: string[],
+               removetagsname: string[],
+          +    syncCustomAbbr = false,
+             ) {
+          -    return async (item: any) => {
+          -      let currentjournal;
+          -      let currentabbr;
+          -      if (oldField === "itemBoxRowabbr") {
+          -        currentjournal = await ztoolkit.ExtraField.getExtraField(
+          -          item,
+          -          oldField,
+          -        );
+          -      } else {
+          -        currentjournal = await item.getField(oldField);
+          -      }
+          -
+          -      if (newField === "itemBoxRowabbr") {
+          -        currentabbr = await ztoolkit.ExtraField.getExtraField(item, newField);
+          -      } else {
+          -        currentabbr = await item.getField(newField);
+          -      }
+          -
+          -      if (!currentjournal) {
+          -        return false;
+          +    return async (item: Zotero.Item) => {
+          +      const extraKey = "itemBoxRowabbr";
+          +      const isCustomConference =
+          +        syncCustomAbbr && item.itemType === "conferencePaper";
+          +      // Conference papers have no native Journal Abbr field. Match the name
+          +      // first, and try the proceedings title if the name has no custom mapping.
+          +      const sources = isCustomConference
+          +        ? [item.getField("conferenceName"), item.getField("proceedingsTitle")]
+          +        : [
+          +            oldField === extraKey
+          +              ? ztoolkit.ExtraField.getExtraField(item, oldField)
+          +              : item.getField(oldField),
+          +          ];
+          +      let abbreviation: string | undefined;
+          +      for (const source of sources) {
+          +        if (typeof source !== "string") continue;
+          +        const key = source.trim().toLowerCase().replace(/\s+/g, " ");
+          +        if (!key || !Object.hasOwn(data, key) || typeof data[key] !== "string") {
+          +          continue;
+          +        }
+          +        abbreviation = data[key].trim();
+          +        if (abbreviation) break;
+                 }
+          +      if (!abbreviation) return false;
+           
+          -      const journalKey = currentjournal
+          -        .trim()
+          -        .toLowerCase()
+          -        .replace(/\s+/g, " ")
+          -        .trim();
+          -      const data_in_journal = data[journalKey]?.trim();
+          -      if (!journalKey || !data_in_journal) {
+          -        return false;
+          +      let changed = false;
+          +      if (
+          +        !isCustomConference &&
+          +        newField !== extraKey &&
+          +        item.getField(newField)?.trim() !== abbreviation
+          +      ) {
+          +        item.setField(newField, abbreviation);
+          +        changed = true;
+                 }
+          -
+          -      const isIdentical = currentabbr?.trim() === data_in_journal.trim();
+          -      if (!isIdentical) {
+          -        // not identical, update
+          -        item.setField(newField, data_in_journal);
+          +      if (
+          +        newField === extraKey ||
+          +        isCustomConference ||
+          +        (syncCustomAbbr && item.itemType === "journalArticle")
+          +      ) {
+          +        const existing = ztoolkit.ExtraField.getExtraField(item, extraKey);
+          +        if (existing?.trim() !== abbreviation) {
+          +          await ztoolkit.ExtraField.setExtraField(item, extraKey, abbreviation, {
+          +            save: false,
+          +          });
+          +          changed = true;
+          +        }
+                 }
+           
+                 // 1. 先获取当前条目的标签 ,
+          @@ -1027,7 +1045,7 @@ class SelectedWithHandler {
+                 tagsToRemove.forEach((tag) => item.removeTag(tag));
+                 tagsToAdd.forEach((tag) => item.addTag(tag));
+           
+          -      if (tagsToRemove.length > 0 || tagsToAdd.length > 0 || !isIdentical) {
+          +      if (tagsToRemove.length > 0 || tagsToAdd.length > 0 || changed) {
+                   // 当前条目的标签发生了变化, 或者当前条目的期刊缩写发生了变化, 则保存
+                   await item.saveTx();
+                 }
+          diff --git a/src/abbrtools/replacehandle.ts b/src/abbrtools/replacehandle.ts
+          index aa72425..52a8f0a 100644
+          --- a/src/abbrtools/replacehandle.ts
+          +++ b/src/abbrtools/replacehandle.ts
+          @@ -1,7 +1,4 @@
+          -import {
+          -  Basefun, // 基础的选择函数
+          -  FeildExport,
+          -} from "./baseselect";
+          +import { Basefun } from "./baseselect";
+           
+           const ItemType = [
+             "attachment-file",
+          @@ -211,10 +208,12 @@ class replaceHandle {
+               replaceString: string,
+             ) {
+               // 简单验证一下输入的参数是否合法, 注意:  replaceString 可以为空, 即 replaceString === ""
+          -    if (!text || !searchType || !searchString || !replaceType) {
+          +    if (!searchType || !searchString || !replaceType) {
+                 return -654321;
+               }
+           
+          +    if (!text) return null;
+          +
+               // 定义替换方式的对象映射
+               const replaceMethods = {
+                 regex: (str: string) => {
+          @@ -279,11 +278,10 @@ class replaceHandle {
+               const selectedItems = Basefun.filterSelectedItems();
+               if (!selectedItems) return;
+           
+          -    const ruleItemCount = selectedItems.length;
+               const addTagsSet = new Set(addtagsname.map((tag) => tag.trim()));
+               const removeTagsSet = new Set(removetagsname.map((tag) => tag.trim()));
+           
+          -    const tagOperations = selectedItems.map(async (item, i) => {
+          +    const tagOperations = selectedItems.map(async (item) => {
+                 const itemTags = item.getTags(); // 缓存标签信息
+                 const itemType = item.itemType;
+           
+          @@ -292,15 +290,26 @@ class replaceHandle {
+                   if (m_entry.itemType !== itemType) continue;
+           
+                   try {
+          +          // Conference papers have no native Journal Abbr destination. Skip
+          +          // that rule without preventing a later rule from writing to abbr.
+          +          if (
+          +            m_entry.replaceField === "journalAbbreviation" &&
+          +            !Zotero.Utilities.fieldIsValidForType(
+          +              "journalAbbreviation",
+          +              itemType,
+          +            )
+          +          )
+          +            continue;
+                     let searchFieldContent = "";
+                     if (m_entry.searchField === "abbr") {
+                       // ztoolkit.log("-----------------------------------------------")
+          -            searchFieldContent =
+          -              String(
+          -                ztoolkit.ExtraField.getExtraField(item, "itemBoxRowabbr") ?? "",
+          -              );
+          +            searchFieldContent = String(
+          +              ztoolkit.ExtraField.getExtraField(item, "itemBoxRowabbr") ?? "",
+          +            );
+                     } else {
+          -            searchFieldContent = String(item.getField(m_entry.searchField));
+          +            searchFieldContent = String(
+          +              item.getField(m_entry.searchField) || "",
+          +            );
+                     }
+                     const replaceContent = await this.sreplace(
+                       searchFieldContent,
+          @@ -324,11 +333,11 @@ class replaceHandle {
+                       )?.trim();
+           
+                       if (oldfieldValue !== replaceContent) {
+          -              // const fieldValue = FeildExport.getPublicationTitleForItemType(item);
+          -              ztoolkit.ExtraField.setExtraField(
+          +              await ztoolkit.ExtraField.setExtraField(
+                           item,
+                           selectExtraField,
+          -                replaceContent?.trim(),
+          +                replaceContent.trim(),
+          +                { save: false },
+                         );
+                       }
+                     } else {
+          diff --git a/src/abbrtools/stringutil.ts b/src/abbrtools/stringutil.ts
+          index 32453c2..4ded611 100644
+          --- a/src/abbrtools/stringutil.ts
+          +++ b/src/abbrtools/stringutil.ts
+          @@ -2,6 +2,41 @@
+           // 也不知道取什么类名
+           
+           class StringUtil {
+          +  // The mapping format is one row per line. Delimiters inside double-quoted
+          +  // cells are part of the title/abbreviation, not column breaks.
+          +  static splitMappingRow(line: string, delimiter: string) {
+          +    if (!delimiter) return null;
+          +    const cells: string[] = [];
+          +    let cell = "";
+          +    let quoted = false;
+          +    for (let i = 0; i < line.length; i++) {
+          +      const char = line[i];
+          +      if (char === '"' && (quoted || !cell.trim())) {
+          +        cell += char;
+          +        if (quoted && line[i + 1] === '"') {
+          +          cell += '"';
+          +          i++;
+          +        } else {
+          +          quoted = !quoted;
+          +        }
+          +      } else if (!quoted && line.startsWith(delimiter, i)) {
+          +        cells.push(cell);
+          +        cell = "";
+          +        i += delimiter.length - 1;
+          +      } else {
+          +        cell += char;
+          +      }
+          +    }
+          +    if (quoted) return null;
+          +    cells.push(cell);
+          +    return cells.map((value) =>
+          +      value.replace(
+          +        /^(\s*")([\s\S]*)("\s*)$/,
+          +        (_all, left, inner, right) => left + inner.replace(/""/g, '"') + right,
+          +      ),
+          +    );
+          +  }
+          +
+             // 1. 删除字符串两边的空格, 以及删除成对的双引号或单引号
+             static trimAndRemoveQuotes(str: string) {
+               // 删除两边的空格, \s+ 是一个正则表达式，用于匹配一个或多个空白字符，
+          diff --git a/src/modules/examples.ts b/src/modules/examples.ts
+          index 2f856d3..c363eb2 100644
+          --- a/src/modules/examples.ts
+          +++ b/src/modules/examples.ts
+          @@ -904,8 +904,9 @@ export class HelperAbbrFactory {
+                 removetagsname, // "amytest2","amytest"
+                 getString("prompt-success-updatejournal-user-info"),
+                 getString("prompt-error-updatejournal-user-info"),
+          -      true,
+          +      isshowinfo,
+                 selectedItems,
+          +      true, // Sync custom mappings to abbr; conferences have no native Journal Abbr.
+               );
+             }
+           
+          @@ -1022,7 +1023,7 @@ export class HelperAbbrFactory {
+               await this.JA_update_UseUserData(isshowinfo, selectedItems); // 使用自定义数据集, 会提示用户选择文件,如果出错,可以忽略
+           
+               try {
+          -      await Selected.transferAllItemsToCustomField(selectedItems);
+          +      await Selected.transferAllItemsToCustomField(selectedItems, true);
+               } catch (error) {
+                 ztoolkit.log(`journalabbr error: ${error}`);
+               }
+          diff --git a/tests/issue-38-zotero.cjs b/tests/issue-38-zotero.cjs
+          new file mode 100644
+          index 0000000..686d100
+          --- /dev/null
+          +++ b/tests/issue-38-zotero.cjs
+          @@ -0,0 +1,408 @@
+          +const assert = require("node:assert/strict");
+          +const fs = require("node:fs");
+          +const { isDeepStrictEqual } = require("node:util");
+          +const os = require("node:os");
+          +const path = require("node:path");
+          +const crypto = require("node:crypto");
+          +const { spawn } = require("node:child_process");
+          +const JSZip = require("jszip");
+          +
+          +// Run inside real Zotero with an isolated database. Only item selection is
+          +// substituted; commands, field validation, reads and saves use the add-on.
+          +async function smoke(report, helpers) {
+          +  const checks = {};
+          +  const check = (name, actual, expected) => {
+          +    checks[name] = { actual, expected };
+          +  };
+          +  try {
+          +    const groups = Zotero.MenuManager._menuManager
+          +      .getCustomMenuOptions("main/library/item")
+          +      .filter((group) => group.pluginID === "journalabbr@zsc.com");
+          +    const commands = groups.flatMap((group) =>
+          +      group.menus.flatMap((menu) => menu.menus || []),
+          +    );
+          +    const invoke = async (pattern, item) => {
+          +      helpers.Basefun.filterSelectedItems = () => [item];
+          +      const command = commands.find((menu) => {
+          +        let label;
+          +        menu.onShowing?.(
+          +          {},
+          +          { menuElem: { setAttribute: (_key, value) => (label = value) } },
+          +        );
+          +        return menu.onCommand && pattern.test(label || "");
+          +      });
+          +      if (!command) throw Error("Missing menu command: " + pattern);
+          +      await command.onCommand({}, {});
+          +    };
+          +    const make = async (type, fields) => {
+          +      const item = new Zotero.Item(type);
+          +      item.setField("title", "Issue 38 test item");
+          +      for (const [key, value] of Object.entries(fields))
+          +        item.setField(key, value);
+          +      await item.saveTx();
+          +      return item;
+          +    };
+          +    const abbr = (item) =>
+          +      item.getField("extra").match(/^itemBoxRowabbr:\s*(.*)$/im)?.[1] || "";
+          +    const journal = "Pattern Recognition";
+          +    const isscc =
+          +      "2024 IEEE International Solid- State Circuits Conference (ISSCC)";
+          +    const transducers =
+          +      "2023 International Conference on Solid-State Sensors and Actuators (Transducers)";
+          +    const event = await make("conferencePaper", {
+          +      conferenceName: isscc,
+          +      proceedingsTitle: "Original proceedings",
+          +      date: "2024-02-18",
+          +      extra: "Other metadata",
+          +    });
+          +    const lower = await make("conferencePaper", {
+          +      proceedingsTitle: "2022 Example Proceedings",
+          +      date: "2022",
+          +    });
+          +    const journalItem = await make("journalArticle", {
+          +      publicationTitle: journal,
+          +      date: "2024",
+          +    });
+          +    const second = await make("conferencePaper", {
+          +      conferenceName: transducers,
+          +    });
+          +    const candidate = await make("conferencePaper", {
+          +      conferenceName: "Other conference name",
+          +      proceedingsTitle: "2022 Example Proceedings",
+          +    });
+          +    const spaced = await make("conferencePaper", {
+          +      conferenceName: "Research, Systems and Design",
+          +      date: "2021",
+          +    });
+          +    const untouched = await make("conferencePaper", {
+          +      conferenceName: "Unmatched",
+          +      extra: "itemBoxRowabbr: Existing",
+          +    });
+          +    const exactMatch = await make("conferencePaper", {
+          +      conferenceName: "Same Text",
+          +      proceedingsTitle: "Distinct Proceedings",
+          +      extra: "itemBoxRowabbr: Old",
+          +    });
+          +    const rules = report + ".rules.json";
+          +    const csv = report + ".csv";
+          +    Zotero.Prefs.set("journalabbr.replaceJsonFile", rules);
+          +    Zotero.Prefs.set("journalabbr.input", csv);
+          +    Zotero.Prefs.set("journalabbr.separator", ",");
+          +    const rule = (
+          +      itemType,
+          +      searchField,
+          +      searchString,
+          +      replaceString,
+          +      replaceField = "abbr",
+          +    ) => ({
+          +      itemType,
+          +      searchField,
+          +      searchType: "regex",
+          +      searchString,
+          +      replaceString,
+          +      replaceField,
+          +      methodName: "replace",
+          +      replaceType: "regex",
+          +    });
+          +    await IOUtils.writeJSON(rules, [
+          +      rule(
+          +        "conferencePaper",
+          +        "conferenceName",
+          +        String.raw`/^(\d{4})\s+IEEE\s+International\s+Solid-?\sState\s+Circuits\s+Conference-?\s\((ISSCC)\)$/i`,
+          +        "$1 $2",
+          +      ),
+          +      rule(
+          +        "conferencePaper",
+          +        "conferenceName",
+          +        String.raw`/^(\d{4})\s+International\s+Conference\s+on\s+Solid\s*[-]?\sState\s+Sensors\s+and\s+Actuators\s\(Transducers\)$/i`,
+          +        "$1 Transducers",
+          +      ),
+          +      rule(
+          +        "journalArticle",
+          +        "publicationTitle",
+          +        "/^Pattern Recognition$/i",
+          +        "PR",
+          +      ),
+          +      rule("journalArticle", "publicationTitle", "/^Other Journal$/i", "OJ"),
+          +    ]);
+          +    for (const item of [event, second, journalItem])
+          +      await invoke(/^replace$/i, item);
+          +    check(
+          +      "JSON preserves first matching conference abbreviation",
+          +      abbr(event),
+          +      "2024 ISSCC",
+          +    );
+          +    check("Original rule requires a space in Solid-State", abbr(second), "");
+          +    await IOUtils.writeJSON(rules, [
+          +      rule(
+          +        "conferencePaper",
+          +        "conferenceName",
+          +        String.raw`/^(\d{4})\s+International\s+Conference\s+on\s+Solid[-\s]+State\s+Sensors\s+and\s+Actuators\s*\(Transducers\)$/i`,
+          +        "$1 Transducers",
+          +      ),
+          +      rule("conferencePaper", "conferenceName", "/^Other Conference$/", "OC"),
+          +    ]);
+          +    await invoke(/^replace$/i, second);
+          +    check(
+          +      "Corrected regex accepts the ordinary hyphen",
+          +      abbr(second),
+          +      "2023 Transducers",
+          +    );
+          +    check(
+          +      "JSON preserves journal abbreviation on later miss",
+          +      abbr(journalItem),
+          +      "PR",
+          +    );
+          +    await IOUtils.writeJSON(rules, [
+          +      rule(
+          +        "conferencePaper",
+          +        "conferenceName",
+          +        "/^2022 Example Proceedings$/",
+          +        "should not match",
+          +      ),
+          +      rule(
+          +        "conferencePaper",
+          +        "proceedingsTitle",
+          +        "/^2022 Example Proceedings$/",
+          +        "wrong field",
+          +        "journalAbbreviation",
+          +      ),
+          +      rule(
+          +        "conferencePaper",
+          +        "proceedingsTitle",
+          +        "/^2022 Example Proceedings$/",
+          +        "2022 EP",
+          +      ),
+          +      rule("conferencePaper", "conferenceName", "/^Same Text$/", "Same Text"),
+          +    ]);
+          +    await invoke(/^replace$/i, lower);
+          +    await invoke(/^replace$/i, exactMatch);
+          +    check(
+          +      "JSON continues past empty source and invalid destination",
+          +      abbr(lower),
+          +      "2022 EP",
+          +    );
+          +    check(
+          +      "JSON copies an unchanged match when destination differs",
+          +      abbr(exactMatch),
+          +      "Same Text",
+          +    );
+          +    await IOUtils.writeUTF8(
+          +      csv,
+          +      journal +
+          +        ",P. Recognit.\r\n" +
+          +        isscc +
+          +        ',ISSCC 2024\r\n2022 Example Proceedings,EP 2022\r\n"Research, Systems and Design",RSD 2021\r\n',
+          +    );
+          +    for (const item of [
+          +      event,
+          +      lower,
+          +      journalItem,
+          +      spaced,
+          +      untouched,
+          +      candidate,
+          +    ])
+          +      await invoke(/Custom journalabbr|自定义缩写/i, item);
+          +    check(
+          +      "CSV updates native journal abbreviation",
+          +      journalItem.getField("journalAbbreviation"),
+          +      "P. Recognit.",
+          +    );
+          +    check("CSV synchronizes journal abbr", abbr(journalItem), "P. Recognit.");
+          +    check(
+          +      "CSV uses conference name and explicit year from value",
+          +      abbr(event),
+          +      "ISSCC 2024",
+          +    );
+          +    check("CSV supports proceedings title", abbr(lower), "EP 2022");
+          +    check(
+          +      "CSV falls back when the populated conference name does not match",
+          +      abbr(candidate),
+          +      "EP 2022",
+          +    );
+          +    check(
+          +      "CSV supports quoted titles containing delimiter",
+          +      abbr(spaced),
+          +      "RSD 2021",
+          +    );
+          +    check("CSV miss leaves existing abbr alone", abbr(untouched), "Existing");
+          +    check(
+          +      "Conference metadata remains unchanged",
+          +      [
+          +        event.getField("conferenceName"),
+          +        event.getField("proceedingsTitle"),
+          +        event.getField("date"),
+          +        event.getField("extra").includes("Other metadata"),
+          +      ],
+          +      [isscc, "Original proceedings", "2024-02-18", true],
+          +    );
+          +    check(
+          +      "Zotero does not support journalAbbreviation on conference items",
+          +      Zotero.Utilities.fieldIsValidForType(
+          +        "journalAbbreviation",
+          +        "conferencePaper",
+          +      ),
+          +      false,
+          +    );
+          +    await helpers.Selected.transferAllItemsToCustomField(
+          +      [event, spaced, untouched],
+          +      true,
+          +    );
+          +    check(
+          +      "Automatic fallback preserves custom conference abbreviations",
+          +      abbr(event),
+          +      "ISSCC 2024",
+          +    );
+          +    check(
+          +      "Automatic fallback preserves existing unmatched abbreviation",
+          +      abbr(untouched),
+          +      "Existing",
+          +    );
+          +    await IOUtils.writeJSON(report, { version: Zotero.version, checks });
+          +  } catch (error) {
+          +    await IOUtils.writeJSON(report, {
+          +      version: Zotero.version,
+          +      checks,
+          +      error: String(error),
+          +      stack: error.stack,
+          +    });
+          +  }
+          +}
+          +
+          +async function run() {
+          +  const root = fs.mkdtempSync(path.join(os.tmpdir(), "journalabbr-smoke-"));
+          +  const profile = path.join(root, "profile");
+          +  const data = path.join(root, "library");
+          +  fs.mkdirSync(path.join(profile, "extensions"), { recursive: true });
+          +  fs.mkdirSync(data);
+          +  const home = path.join(root, "home");
+          +  fs.mkdirSync(home);
+          +  const prefs = {
+          +    "extensions.autoDisableScopes": 0,
+          +    "extensions.enabledScopes": 1,
+          +    "extensions.update.enabled": false,
+          +    "app.update.auto": false,
+          +    "extensions.zotero.useDataDir": true,
+          +    "extensions.zotero.dataDir": data,
+          +    "extensions.zoteroOpenOfficeIntegration.skipInstallation": true,
+          +    "extensions.zoteroWinWordIntegration.skipInstallation": true,
+          +    "extensions.zotero.debug.log": true,
+          +    "extensions.zotero.debug.level": 5,
+          +    "intl.locale.requested": "en-US",
+          +    "datareporting.healthreport.uploadEnabled": false,
+          +    "extensions.zotero.retractions.enabled": false,
+          +    "extensions.zotero.sync.autoSync": false,
+          +  };
+          +  fs.writeFileSync(
+          +    path.join(profile, "user.js"),
+          +    Object.entries(prefs)
+          +      .map(
+          +        ([k, v]) =>
+          +          "user_pref(" + JSON.stringify(k) + ", " + JSON.stringify(v) + ");",
+          +      )
+          +      .join("\n"),
+          +  );
+          +  const build = ".scaffold/build/";
+          +  const baseline = process.env.BASELINE_XPI;
+          +  const xpiBytes = fs.readFileSync(
+          +    baseline || build + "zotero-journalabbr.xpi",
+          +  );
+          +  const update = JSON.parse(fs.readFileSync(build + "update.json"));
+          +  if (!baseline)
+          +    assert.equal(
+          +      update.addons["journalabbr@zsc.com"].updates[0].update_hash,
+          +      "sha512:" + crypto.createHash("sha512").update(xpiBytes).digest("hex"),
+          +    );
+          +  const xpi = await JSZip.loadAsync(xpiBytes, { checkCRC32: true });
+          +  const bundleName = "content/scripts/journalabbr.js";
+          +  const bundle = await xpi.file(bundleName).async("string");
+          +  const end = bundle.lastIndexOf("})();");
+          +  assert.ok(end > 0, "Could not find bundle closure");
+          +  xpi.file(
+          +    bundleName,
+          +    bundle.slice(0, end) +
+          +      "  Zotero.journalabbr.__smoke = {Basefun, Selected};\n" +
+          +      bundle.slice(end),
+          +  );
+          +  const report = path.join(root, "result.json");
+          +  const start = "  await Zotero.journalabbr.hooks.onStartup();";
+          +  const bootstrap = await xpi.file("bootstrap.js").async("string");
+          +  assert.equal(bootstrap.split(start).length, 2);
+          +  xpi.file(
+          +    "bootstrap.js",
+          +    bootstrap.replace(
+          +      start,
+          +      start +
+          +        "\n  void (" +
+          +        smoke.toString() +
+          +        ")(" +
+          +        JSON.stringify(report) +
+          +        ", Zotero.journalabbr.__smoke);",
+          +    ),
+          +  );
+          +  fs.writeFileSync(
+          +    path.join(profile, "extensions", "journalabbr@zsc.com.xpi"),
+          +    await xpi.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }),
+          +  );
+          +  const logPath = path.join(root, "zotero.log");
+          +  const log = fs.openSync(logPath, "w");
+          +  const child = spawn(
+          +    process.env.ZOTERO_EXE,
+          +    ["-profile", profile, "-no-remote", "-ZoteroDebugText"],
+          +    {
+          +      env: {
+          +        ...process.env,
+          +        MOZ_HEADLESS: "1",
+          +        ...(process.platform === "linux"
+          +          ? {
+          +              HOME: home,
+          +              XDG_CACHE_HOME: path.join(home, "cache"),
+          +              XDG_CONFIG_HOME: path.join(home, "config"),
+          +            }
+          +          : {}),
+          +      },
+          +      stdio: ["ignore", log, log],
+          +      windowsHide: true,
+          +    },
+          +  );
+          +  let startError;
+          +  child.on("error", (error) => (startError = error));
+          +  try {
+          +    for (let i = 0; i < 150; i++) {
+          +      if (startError) throw startError;
+          +      if (fs.existsSync(report)) {
+          +        const result = JSON.parse(fs.readFileSync(report));
+          +        console.log(JSON.stringify(result, null, 2));
+          +        assert.equal(result.version, process.env.ZOTERO_VERSION);
+          +        assert.ok(!result.error, result.error);
+          +        assert.equal(Object.keys(result.checks).length, 17);
+          +        const failed = Object.entries(result.checks).filter(
+          +          ([, values]) => !isDeepStrictEqual(values.actual, values.expected),
+          +        );
+          +        if (!baseline) assert.deepEqual(failed, []);
+          +        else
+          +          console.log(
+          +            "Unmodified 0.7.16 differences: " +
+          +              failed.map(([key]) => key).join("; "),
+          +          );
+          +        return;
+          +      }
+          +      if (child.exitCode !== null)
+          +        throw Error("Zotero exited: " + child.exitCode);
+          +      await new Promise((resolve) => setTimeout(resolve, 1000));
+          +    }
+          +    throw Error("Zotero test timed out");
+          +  } catch (error) {
+          +    console.error(
+          +      fs.readFileSync(logPath, "utf8").split("\n").slice(-50).join("\n"),
+          +    );
+          +    throw error;
+          +  } finally {
+          +    child.kill();
+          +    fs.closeSync(log);
+          +  }
+          +}
+          +run().catch((error) => {
+          +  console.error(error);
+          +  process.exitCode = 1;
+          +});
+          ZOTERO_ISSUE_38_REVIEWED_PATCH
+          printf '%s  %s\n' b386a95782df1179f872a81504bc5cdb700fc67f2e1a3277e4aa0aeee688dd74 "$patch" | sha256sum --check
+          git apply --check "$patch"
+          git apply "$patch"
+          git add -- introduce.md package.json package-lock.json src/abbrtools/baseselect.ts src/abbrtools/replacehandle.ts src/abbrtools/stringutil.ts src/modules/examples.ts tests/issue-38-zotero.cjs
+          git diff --cached --check
+          test "$(git diff --cached --name-only | wc -l)" -eq 8
+          git config user.name 'Dot (OpenAI)'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Fix custom conference and journal abbreviations for 0.7.17' -m 'Implemented and verified by Dot (OpenAI) on behalf of the maintainer. Refs #38.'
+          git push origin "HEAD:refs/heads/$branch"
