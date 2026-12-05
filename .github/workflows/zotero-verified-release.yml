@@ -1,0 +1,248 @@
+name: Zotero compatibility and verified release
+on:
+  push:
+    branches: [dot/fix-journalabbr-0716]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the current main version after Windows tests pass
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  windows-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        zotero: ['8.0.1', '9.0.6', '10.0.8']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Verify package and run isolated Zotero smoke test
+        shell: pwsh
+        env:
+          ZOTERO_VERSION: ${{ matrix.zotero }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = $env:ZOTERO_VERSION
+          $dir = Join-Path $env:RUNNER_TEMP "zotero-$version"
+          $archive = "$dir.zip"
+          Invoke-WebRequest "https://download.zotero.org/client/release/$version/Zotero-${version}_win-x64.zip" -OutFile $archive
+          Expand-Archive -LiteralPath $archive -DestinationPath $dir
+          $exe = Get-ChildItem $dir -Filter zotero.exe -Recurse | Select-Object -First 1
+          if (!$exe) { throw "Official Zotero executable not found" }
+          $env:ZOTERO_EXE = $exe.FullName
+          @'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const os = require('node:os');
+          const path = require('node:path');
+          const crypto = require('node:crypto');
+          const {spawn} = require('node:child_process');
+          const JSZip = require('jszip');
+          
+          async function smoke(report, keys, registry, before, helpers) {
+            const checks = [];
+            const check = (yes, message) => { if (!yes) throw Error(message); };
+            const wait = async (fn, label) => {
+              for (let i = 0; i < 80; i++) {
+                if (fn()) return;
+                await Zotero.Promise.delay(250);
+              }
+              throw Error('Timed out: ' + label);
+            };
+            try {
+              const groups = Zotero.MenuManager._menuManager.getCustomMenuOptions('main/library/item')
+                .filter(group => group.pluginID === 'journalabbr@zsc.com');
+              check(groups.length === 2, 'Expected both native menu groups');
+              check(keys.every((key, i) => registry[key] === before[i]), 'Unexpected toolkit protocol registration');
+              checks.push('menu registration and protocol registry');
+              const commands = groups.flatMap(group => group.menus.flatMap(menu => menu.menus || []));
+              const invoke = async pattern => {
+                const command = commands.find(menu => {
+                  if (!menu.onShowing || !menu.onCommand) return false;
+                  let label;
+                  menu.onShowing({}, {menuElem: {setAttribute: (_key, value) => label = value}});
+                  return pattern.test(label || '');
+                });
+                check(command, 'Missing menu command: ' + pattern);
+                await command.onCommand({}, {});
+              };
+              const pane = Zotero.getActiveZoteroPane();
+              await wait(() => pane?.collectionsView?.itemTreeView, 'library view');
+              const select = async item => {
+                await pane.selectItem(item.id);
+                await wait(() => pane.getSelectedItems().some(entry => entry.id === item.id), 'item selection');
+              };
+              const article = new Zotero.Item('journalArticle');
+              article.setField('title', 'Synthetic regression article');
+              article.setField('publicationTitle', 'Pattern Recognition');
+              article.setField('date', '2025');
+              article.setCreators([{firstName: 'Test', lastName: 'Author', creatorType: 'author'}]);
+              await article.saveTx();
+              await select(article);
+              await invoke(/Default journalabbr|内置缩写/i);
+              check(article.getField('journalAbbreviation') === 'Pattern Recognit.', 'Built-in abbreviation');
+              checks.push('built-in abbreviation');
+              const fixture = report + '.rules.json';
+              Zotero.Prefs.set('journalabbr.replaceJsonFile', fixture);
+              const rule = (itemType, searchField, searchType, searchString, replaceString, methodName='replace') =>
+                ({itemType, searchField, searchType, searchString, replaceString, methodName, replaceField:'abbr', replaceType:'string'});
+              await IOUtils.writeJSON(fixture, [
+                rule('journalArticle','publicationTitle','regex','/^Pattern Recognition$/g','PR'),
+                rule('journalArticle','publicationTitle','string','Other Journal','OJ'),
+                rule('journalArticle','publicationTitle','regex','/^Other Journal$/','','match'),
+              ]);
+              await invoke(/^replace$/i);
+              check(/itemBoxRowabbr:\s*PR\b/i.test(article.getField('extra')), 'Journal abbreviation reverted');
+              check(article.getField('publicationTitle') === 'Pattern Recognition', 'Journal title was overwritten');
+              const conf = new Zotero.Item('conferencePaper');
+              conf.setField('title', 'Synthetic proceedings');
+              conf.setField('conferenceName', 'Example Conference');
+              await conf.saveTx();
+              await select(conf);
+              await IOUtils.writeJSON(fixture, [
+                rule('conferencePaper','conferenceName','regex','/^Example Conference$/','EC'),
+                rule('conferencePaper','conferenceName','string','Other Conference','OC'),
+              ]);
+              await invoke(/^replace$/i);
+              check(/itemBoxRowabbr:\s*EC\b/i.test(conf.getField('extra')), 'Conference abbreviation reverted');
+              check(conf.getField('conferenceName') === 'Example Conference', 'Conference name was overwritten');
+              checks.push('journal and conference abbreviation regressions');
+              await select(article);
+              await Zotero.Styles.init();
+              Zotero.Prefs.set('export.quickCopy.setting', 'bibliography=http://www.zotero.org/styles/apa');
+              const csv = report + '.csv';
+              helpers.Basefun.getDir = async () => csv;
+              await invoke(/^export csv$/i);
+              check((await IOUtils.readUTF8(csv)).includes('Synthetic regression article'), 'CSV missing test item');
+              const copies = [];
+              helpers.BasicExampleFactory.copyToClipboard = async value => copies.push(value);
+              for (const format of [/Copy ref\. style1/i, /Copy ref\. style2/i]) {
+                await invoke(format);
+                await wait(() => copies.length, 'bibliography export');
+                check(copies.shift().includes('Synthetic regression article'), 'Bibliography missing test item');
+              }
+              checks.push('CSV and both bibliography exports (dialogs stubbed)');
+              await IOUtils.writeJSON(report, {version: Zotero.version, checks});
+            } catch (error) {
+              await IOUtils.writeJSON(report, {version: Zotero.version, checks, error: String(error), stack: error.stack});
+            }
+          }
+          
+          async function run() {
+            const root = fs.mkdtempSync(path.join(os.tmpdir(), 'journalabbr-smoke-'));
+            const profile = path.join(root,'profile');
+            const data = path.join(root,'library');
+            fs.mkdirSync(path.join(profile,'extensions'),{recursive:true});
+            fs.mkdirSync(data);
+            const prefs = {
+              'extensions.autoDisableScopes':0, 'extensions.enabledScopes':1, 'extensions.update.enabled':false,
+              'app.update.auto':false, 'extensions.zotero.useDataDir':true, 'extensions.zotero.dataDir':data,
+              'extensions.zoteroOpenOfficeIntegration.skipInstallation':true,
+              'extensions.zoteroWinWordIntegration.skipInstallation':true,
+              'extensions.zotero.debug.log':true, 'extensions.zotero.debug.level':5,
+              'intl.locale.requested':'en-US',
+            };
+            fs.writeFileSync(path.join(profile,'user.js'),Object.entries(prefs)
+              .map(([k,v])=>'user_pref('+JSON.stringify(k)+', '+JSON.stringify(v)+');').join('\n'));
+            const build = '.scaffold/build/';
+            const xpiBytes = fs.readFileSync(build+'zotero-journalabbr.xpi');
+            const update = JSON.parse(fs.readFileSync(build+'update.json'));
+            assert.equal(update.addons['journalabbr@zsc.com'].updates[0].update_hash,
+              'sha512:'+crypto.createHash('sha512').update(xpiBytes).digest('hex'));
+            const xpi = await JSZip.loadAsync(xpiBytes,{checkCRC32:true});
+            const bundleName = 'content/scripts/journalabbr.js';
+            const bundle = await xpi.file(bundleName).async('string');
+            assert.doesNotMatch(bundle,/zotero:\/\/(?:plugin|ztoolkit-debug)(?![\w-])/);
+            const end = bundle.lastIndexOf('})();');
+            assert.ok(end>0,'Could not find bundle closure');
+            xpi.file(bundleName,bundle.slice(0,end)+
+              '  Zotero.journalabbr.__smoke = {Basefun, BasicExampleFactory};\n'+bundle.slice(end));
+            const report = path.join(root,'result.json');
+            const load = '  Services.scriptloader.loadSubScript(';
+            const start = '  await Zotero.journalabbr.hooks.onStartup();';
+            const bootstrap = await xpi.file('bootstrap.js').async('string');
+            assert.equal(bootstrap.split(load).length,2);
+            assert.equal(bootstrap.split(start).length,2);
+            xpi.file('bootstrap.js',bootstrap.replace(load,[
+              '  const keys = ["zotero://plugin", "zotero://ztoolkit-debug"];',
+              '  const registry = Services.io.getProtocolHandler("zotero").wrappedJSObject._extensions;',
+              '  const before = keys.map(key => registry[key]);',load,
+            ].join('\n')).replace(start,start+'\n  void ('+smoke.toString()+')('+
+              JSON.stringify(report)+', keys, registry, before, Zotero.journalabbr.__smoke);'));
+            fs.writeFileSync(path.join(profile,'extensions','journalabbr@zsc.com.xpi'),
+              await xpi.generateAsync({type:'nodebuffer',compression:'DEFLATE'}));
+            const logPath = path.join(root,'zotero.log');
+            const log = fs.openSync(logPath,'w');
+            const child = spawn(process.env.ZOTERO_EXE,['-profile',profile,'-no-remote','-ZoteroDebugText'],{
+              env: {...process.env,MOZ_HEADLESS:'1'}, stdio:['ignore',log,log], windowsHide:true,
+            });
+            let startError;
+            child.on('error', error => startError=error);
+            try {
+              for(let i=0;i<150;i++) {
+                if(startError) throw startError;
+                if(fs.existsSync(report)) {
+                  const result=JSON.parse(fs.readFileSync(report));
+                  console.log(JSON.stringify(result,null,2));
+                  assert.equal(result.version,process.env.ZOTERO_VERSION);
+                  assert.ok(!result.error,result.error);
+                  assert.equal(result.checks.length,4);
+                  return;
+                }
+                if(child.exitCode !== null) throw Error('Zotero exited: '+child.exitCode);
+                await new Promise(resolve=>setTimeout(resolve,1000));
+              }
+              throw Error('Zotero test timed out');
+            } catch(error) {
+              console.error(fs.readFileSync(logPath,'utf8').split('\n').slice(-50).join('\n'));
+              throw error;
+            } finally { child.kill();fs.closeSync(log); }
+          }
+          run().catch(error=>{console.error(error);process.exitCode=1;});
+          '@ | Set-Content -LiteralPath .zotero-ci-smoke.cjs -Encoding utf8
+          node .zotero-ci-smoke.cjs
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: windows-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: journalabbr-stable-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Publish the tested commit and update manifest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          [[ "$version" =~ ^[0-9]+.[0-9]+.[0-9]+$ ]]
+          tag="v$version"
+          if git rev-parse --verify "refs/tags/$tag" >/dev/null 2>&1; then
+            test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"
+          else
+            git tag "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
+          fi
+          npm run release
