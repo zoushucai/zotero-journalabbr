@@ -212,6 +212,8 @@ jobs:
           run().catch(error=>{console.error(error);process.exitCode=1;});
           '@ | Set-Content -LiteralPath .zotero-ci-smoke.cjs -Encoding utf8
           node .zotero-ci-smoke.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/issue-38-zotero.cjs
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
     needs: windows-smoke
