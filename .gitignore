@@ -11,3 +11,11 @@ yarn.lock
 .scaffold
 build
 logs
+
+# Local credentials and runtime artifacts
+.env.*
+!.env.example
+*.log
+*.sqlite
+*.sqlite-*
+*.xpi
