@@ -1,7 +1,7 @@
 startup-begin = Addon is loading
 startup-finish = Addon is ready
 menuitem-label = Addon Template: Helper Examples
-menupopup-abbr-label = Addon Template: Menupopup
+menupopup-abbr-label = Journalabbr
 menuitem-submenulabel = Addon Template
 menuitem-filemenulabel = Addon Template: File Menuitem
 prefs-title = Template
@@ -14,7 +14,7 @@ tabpanel-reader-tab-label = Reader Tab
 # 以上不用 #####
 
 menupopup-label=Journalabbr
-menupopup-export=Journalabbr export
+menupopup-abbr-export=Journalabbr export
 menuitem-updateUserAbbr=Custom journalabbr
 menuitem-updatejournal=Default journalabbr
 menuitem-abbrToupper=toUpperCase
