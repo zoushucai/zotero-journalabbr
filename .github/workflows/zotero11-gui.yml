@@ -108,7 +108,7 @@ jobs:
                 const parent=menu("menu","Journalabbr export");
                 const style1=menu("menuitem","Copy ref. style1 to clipboard");
                 const style2=menu("menuitem","Copy ref. style2 to clipboard");
-                await IOUtils.writeJSON(infoPath,{version:Zotero.version,currentCase,row:point(row),parent:point(parent),style1:point(style1),style2:point(style2),events:events.slice(-20),pointer,selected:pane.getSelectedItems().map(i=>i.id),item:item.id,dpr:win.devicePixelRatio,window:[win.screenX,win.screenY,win.outerWidth,win.outerHeight],popupLabels:[...doc.querySelectorAll("menupopup")].filter(p=>p.state==="open").flatMap(p=>[...p.children].map(e=>e.getAttribute("label"))).filter(Boolean)}, {tmpPath:infoPath+".tmp"});
+                await IOUtils.writeJSON(infoPath,{version:Zotero.version,title:doc.title,hasFocus:doc.hasFocus(),currentCase,row:point(row),parent:point(parent),style1:point(style1),style2:point(style2),events:events.slice(-20),pointer,selected:pane.getSelectedItems().map(i=>i.id),item:item.id,dpr:win.devicePixelRatio,window:[win.screenX,win.screenY,win.outerWidth,win.outerHeight],popupLabels:[...doc.querySelectorAll("menupopup")].filter(p=>p.state==="open").flatMap(p=>[...p.children].map(e=>e.getAttribute("label"))).filter(Boolean)}, {tmpPath:infoPath+".tmp"});
                 await Zotero.Promise.delay(200);
               }
             } catch(e) {
@@ -128,6 +128,17 @@ jobs:
            [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
            [DllImport("user32.dll")] public static extern void mouse_event(uint flag,uint dx,uint dy,uint data,UIntPtr extra);
            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+           public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+           [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+           [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+           [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd,System.Text.StringBuilder text,int max);
+           [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+           [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd,int command);
+           public static string[] VisibleWindows() {
+             var list=new System.Collections.Generic.List<string>();
+             EnumWindows((h,l)=>{if(IsWindowVisible(h)){var b=new System.Text.StringBuilder(512); GetWindowText(h,b,b.Capacity);if(b.Length>0){uint pid;GetWindowThreadProcessId(h,out pid);list.Add(h.ToInt64()+"|"+pid+"|"+b.ToString());}}return true;},IntPtr.Zero);
+             return list.ToArray();
+           }
            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd,out uint processId);
            [DllImport("user32.dll")] public static extern IntPtr OpenInputDesktop(uint flags,bool inherit,uint access);
            [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr desktop);
@@ -144,22 +155,28 @@ jobs:
              Write-Output ('INTERACTIVE_DESKTOP: '+[System.Windows.Forms.SystemInformation]::VirtualScreen)
            }
            'activate' {
-             # zotero.exe may launch a new GUI process and exit. Locate the actual
-             # visible Zotero window rather than assuming the launcher PID.
-             $p=$null
-             for($i=0;$i -lt 30 -and !$p;$i++){
-               $p=Get-Process -Name 'zotero*' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'Zotero' } | Select-Object -First 1
-               if (!$p) { Start-Sleep -Milliseconds 350 }
+             # Enumerate actual top-level visible windows, not .NET MainWindowHandle
+             # (which is absent in some Zotero 8 launcher/window configurations).
+             $list=@()
+             $targetWindow=$null
+             for($i=0;$i -lt 30 -and !$targetWindow;$i++){
+               $list=[TestInput]::VisibleWindows()
+               $targetWindow=$list | Where-Object { ($_.Split('|',3)[2] -eq $Value) -or ($_.Split('|',3)[2] -match 'My Library.*Zotero') } | Select-Object -First 1
+               if (!$targetWindow) { Start-Sleep -Milliseconds 350 }
              }
-             if (!$p) { throw "No visible Zotero process found after waiting" }
-             $target = $p.Id
+             if (!$targetWindow) { throw ("No visible library window; expected "+$Value+"; observed "+($list -join "; ")) }
+             $parts=$targetWindow.Split('|',3)
+             $hwnd=[IntPtr][int64]$parts[0]
+             $target=[uint32]$parts[1]
+             [void][TestInput]::ShowWindow($hwnd,9)
+             [void][TestInput]::SetForegroundWindow($hwnd)
              $shell=New-Object -ComObject WScript.Shell
-             if (!$shell.AppActivate($target)) { throw "Cannot activate Zotero GUI ($($p.MainWindowTitle))" }
+             [void]$shell.AppActivate([int]$target)
              Start-Sleep -Milliseconds 250
              [uint32]$fgpid=0
              [void][TestInput]::GetWindowThreadProcessId([TestInput]::GetForegroundWindow(),[ref]$fgpid)
              if ($fgpid -ne $target) {throw "Zotero not foreground: $fgpid"}
-             Write-Output ('FOREGROUND: '+$p.MainWindowTitle+' PID='+$target)
+             Write-Output ('FOREGROUND: '+$parts[2]+' PID='+$target)
            }
            'right' {
              $screen=[System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -251,7 +268,7 @@ jobs:
               let s=await waitFor(s=>s.row&&s.selected.length===1&&s.selected[0]===s.item,"visible selected fixture",100);
               assert.equal(s.version,process.env.ZOTERO_VERSION);
               console.log("HEADED_GUI",JSON.stringify(s));
-              console.log(input("activate"));
+              console.log(input("activate","-Value",s.title));
               const body="A. Chen and B. Wang, “Adaptive sensing in distributed systems,” IEEE Trans. Signal Process., vol. 73, no. 4, pp. 101–110, 2025.";
               for(const mode of (s.version==="11.0"?["num","key"]:["num"])){
                 for(const style of ["style1","style2"]){
