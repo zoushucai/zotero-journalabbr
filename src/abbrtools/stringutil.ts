@@ -355,8 +355,6 @@ class StringUtil {
     //      如果为num, 则需要提供序号(由 bibprenum 提供), 则是以 [num] 的格式
     // bibprenum:number 为引用的序号, 只有当 keyornum 为 num 时才有用
     // isdiscardDOI:boolean 是否去除DOI
-    const bibPrefix = bib[0].trim(); // 前缀
-
     let bibpre = "";
     if (keyornum === "num") {
       bibpre = "[" + bibprenum + "]";
@@ -366,16 +364,18 @@ class StringUtil {
       bibpre = "";
     }
 
-    const bibPrefixNew = this.checkPrefix(bibPrefix, true, bibpre); // 检查前缀,是否提取出错?
-    const bibAuthor = this.replaceStringByKeywords(bib[1]); // 对作者中的某些中英文进行替换
-
-    let bibnew = bibPrefixNew + " " + bibAuthor + " " + bib[2];
+    const bibAuthor = this.replaceStringByKeywords(bib[1]).replace(/[ ]+/g, " ");
+    // The three slices already contain the CSL punctuation and spacing.
+    // Rejoin them without inserting spaces inside names or quotation marks.
+    const body = (bib[0] + bibAuthor + bib[2])
+      .trim()
+      .replace(/^(?:\[\d+\]|\d+\.|\(\d+\)|\\bibitem\{[^{}\r\n]+\})\s*/, "");
+    let bibnew = [bibpre, body].filter(Boolean).join(" ");
 
     if (isdiscardDOI) {
       bibnew = this.bibdiscardDOI(bibnew);
     }
-    bibnew = bibnew.replace(/[ ]+/g, " ");
-    return bibnew;
+    return bibnew.trim();
   }
 
   //////// 参考文献格式化1 //////////

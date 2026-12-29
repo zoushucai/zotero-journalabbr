@@ -1,0 +1,328 @@
+name: Windows graphical menu and system clipboard (Dot)
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  graphical:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        zotero: ['8.0.1', '9.0.6', '10.0.11', '11.0']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: journalabbr-release-${{ github.sha }}
+          path: .scaffold/build
+      - name: Real Windows right-click menu and system clipboard
+        shell: pwsh
+        env:
+          ZOTERO_VERSION: ${{ matrix.zotero }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = $env:ZOTERO_VERSION
+          $dir = Join-Path $env:RUNNER_TEMP "zotero-gui-$version"
+          $archive = "$dir.zip"
+          Invoke-WebRequest "https://download.zotero.org/client/release/$version/Zotero-${version}_win-x64.zip" -OutFile $archive
+          Expand-Archive -LiteralPath $archive -DestinationPath $dir
+          $exe = Get-ChildItem $dir -Filter zotero.exe -Recurse | Select-Object -First 1
+          if (!$exe) { throw "Official Zotero executable not found" }
+          $env:ZOTERO_EXE = $exe.FullName
+          @'
+          async function readGUI(root) {
+            const infoPath = root + "\\ui.json";
+            const configPath = root + "\\case.json";
+            const title = "Adaptive sensing in distributed systems";
+            const wait = async (fn, name) => {
+              for (let i = 0; i < 240; i++) {
+                const v = fn();
+                if (v) return v;
+                await Zotero.Promise.delay(250);
+              }
+              throw Error("Timed out: " + name);
+            };
+            try {
+              Zotero.debug("GUI_QA observer started");
+              await IOUtils.writeJSON(infoPath,{stage:"observer startup"});
+              await Zotero.initializationPromise;
+              await Zotero.uiReadyPromise;
+              await IOUtils.writeJSON(infoPath,{stage:"UI ready"});
+              const pane = await wait(() => Zotero.getActiveZoteroPane()?.collectionsView?.itemTreeView && Zotero.getActiveZoteroPane(), "library UI");
+              await IOUtils.writeJSON(infoPath,{stage:"library view ready"});
+              const win = Zotero.getMainWindows()[0];
+              const doc = win.document;
+              await wait(() => Zotero.MenuManager._menuManager.getCustomMenuOptions("main/library/item").filter(x=>x.pluginID==="journalabbr@zsc.com").length===2, "candidate menus");
+              await IOUtils.writeJSON(infoPath,{stage:"candidate menus registered"});
+              await Zotero.Styles.init();
+              Zotero.Prefs.set("export.quickCopy.setting", "bibliography=http://www.zotero.org/styles/ieee");
+              Zotero.Prefs.set("journalabbr.sortoptions", "originid");
+              Zotero.Prefs.set("journalabbr.discardDOI", false);
+              Zotero.Prefs.set("journalabbr.bibemptyline", false);
+              Zotero.Prefs.set("journalabbr.keyornum", "num");
+              const item = new Zotero.Item("journalArticle");
+              for (const [key,val] of Object.entries({title,publicationTitle:"IEEE Transactions on Signal Processing",journalAbbreviation:"IEEE Trans. Signal Process.",date:"2025",volume:"73",issue:"4",pages:"101-110"})) item.setField(key,val);
+              item.setCreators([{firstName:"Alice",lastName:"Chen",creatorType:"author"},{firstName:"Bo",lastName:"Wang",creatorType:"author"}]);
+              if (Zotero.version==="11.0") item.setField("citationKey","chen2025sensing");
+              await item.saveTx();
+              await pane.selectItem(item.id);
+              await wait(()=>pane.getSelectedItems().some(i=>i.id===item.id),"fixture selection");
+              await IOUtils.writeJSON(infoPath,{stage:"fixture selected"});
+              const events = [];
+              let pointer = null, pointerSeq = 0;
+              doc.addEventListener("mousemove",e=>{
+                const target=e.target?.closest?.(".row");
+                pointer={seq:++pointerSeq,clientX:e.clientX,clientY:e.clientY,trusted:e.isTrusted,onFixture:Boolean(target?.textContent.includes(title)&&target?.classList.contains("selected"))};
+              },true);
+              for(const type of ["contextmenu","command"]) doc.addEventListener(type, e=>{
+                const label=e.target?.getAttribute?.("label") || "";
+                if(type==="contextmenu" || /Copy ref\. style[12]/i.test(label)) events.push({type,label,trusted:e.isTrusted});
+              },true);
+              const point = elem => {
+                if(!elem) return null;
+                const rect=elem.getBoundingClientRect();
+                if(rect.width<1 || rect.height<1 || win.getComputedStyle(elem).visibility==="hidden") return null;
+                const scale=win.devicePixelRatio;
+                return {x:Math.round((win.mozInnerScreenX+rect.left+rect.width/2)*scale),y:Math.round((win.mozInnerScreenY+rect.top+rect.height/2)*scale), css:[rect.left,rect.top,rect.width,rect.height]};
+              };
+              const menu = (tag,label) => [...doc.querySelectorAll(tag)].find(e=>e.getAttribute("label")===label && e.closest("menupopup")?.state==="open" && point(e));
+              let currentCase="";
+              // Observe real UI only. Do not dispatch clicks or command callbacks and do not replace clipboard methods.
+              while(true) {
+                if(await IOUtils.exists(configPath)) {
+                  const c=await IOUtils.readJSON(configPath);
+                  if(c.id!==currentCase) {
+                    Zotero.Prefs.set("journalabbr.keyornum",c.mode);
+                    currentCase=c.id;
+                  }
+                }
+                const row=[...doc.querySelectorAll(".row")].find(e=>e.textContent.includes(title)&&e.classList.contains("selected")&&point(e));
+                const parent=menu("menu","Journalabbr export");
+                const style1=menu("menuitem","Copy ref. style1 to clipboard");
+                const style2=menu("menuitem","Copy ref. style2 to clipboard");
+                await IOUtils.writeJSON(infoPath,{version:Zotero.version,title:doc.title,hasFocus:doc.hasFocus(),currentCase,row:point(row),parent:point(parent),style1:point(style1),style2:point(style2),events:events.slice(-20),pointer,selected:pane.getSelectedItems().map(i=>i.id),item:item.id,dpr:win.devicePixelRatio,window:[win.screenX,win.screenY,win.outerWidth,win.outerHeight],popupLabels:[...doc.querySelectorAll("menupopup")].filter(p=>p.state==="open").flatMap(p=>[...p.children].map(e=>e.getAttribute("label"))).filter(Boolean)}, {tmpPath:infoPath+".tmp"});
+                await Zotero.Promise.delay(200);
+              }
+            } catch(e) {
+              await IOUtils.writeJSON(infoPath,{error:String(e),stack:e.stack});
+            }
+          }
+          '@ | Set-Content -LiteralPath .gui-observer.js -Encoding utf8
+          @'
+          param([string]$Mode, [int]$X=0,[int]$Y=0,[string]$Value="",[int]$ProcessId=0)
+          $ErrorActionPreference='Stop'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class TestInput {
+           [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+           [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+           [DllImport("user32.dll")] public static extern void mouse_event(uint flag,uint dx,uint dy,uint data,UIntPtr extra);
+           [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+           public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+           [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+           [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+           [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd,System.Text.StringBuilder text,int max);
+           [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+           [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd,int command);
+           public static string[] VisibleWindows() {
+             var list=new System.Collections.Generic.List<string>();
+             EnumWindows((h,l)=>{if(IsWindowVisible(h)){var b=new System.Text.StringBuilder(512); GetWindowText(h,b,b.Capacity);if(b.Length>0){uint pid;GetWindowThreadProcessId(h,out pid);list.Add(h.ToInt64()+"|"+pid+"|"+b.ToString());}}return true;},IntPtr.Zero);
+             return list.ToArray();
+           }
+           [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd,out uint processId);
+           [DllImport("user32.dll")] public static extern IntPtr OpenInputDesktop(uint flags,bool inherit,uint access);
+           [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr desktop);
+          }
+          "@
+          [void][TestInput]::SetProcessDPIAware()
+          switch ($Mode) {
+           'probe' {
+             $desk=[TestInput]::OpenInputDesktop(0,$false,1)
+             if (![Environment]::UserInteractive -or $desk -eq [IntPtr]::Zero) { throw 'Windows runner has no unlocked interactive desktop' }
+             [void][TestInput]::CloseDesktop($desk)
+             [System.Windows.Forms.Clipboard]::SetText('journalabbr-gui-probe')
+             if ([System.Windows.Forms.Clipboard]::GetText() -ne 'journalabbr-gui-probe') {throw 'System clipboard probe failed'}
+             Write-Output ('INTERACTIVE_DESKTOP: '+[System.Windows.Forms.SystemInformation]::VirtualScreen)
+           }
+           'activate' {
+             # Enumerate actual top-level visible windows, not .NET MainWindowHandle
+             # (which is absent in some Zotero 8 launcher/window configurations).
+             $list=@()
+             $targetWindow=$null
+             for($i=0;$i -lt 30 -and !$targetWindow;$i++){
+               $list=[TestInput]::VisibleWindows()
+               $targetWindow=$list | Where-Object { ($_.Split('|',3)[2] -eq $Value) -or ($_.Split('|',3)[2] -match 'My Library.*Zotero') } | Select-Object -First 1
+               if (!$targetWindow) { Start-Sleep -Milliseconds 350 }
+             }
+             if (!$targetWindow) { throw ("No visible library window; expected "+$Value+"; observed "+($list -join "; ")) }
+             $parts=$targetWindow.Split('|',3)
+             $hwnd=[IntPtr][int64]$parts[0]
+             $target=[uint32]$parts[1]
+             [void][TestInput]::ShowWindow($hwnd,9)
+             [void][TestInput]::SetForegroundWindow($hwnd)
+             $shell=New-Object -ComObject WScript.Shell
+             [void]$shell.AppActivate([int]$target)
+             Start-Sleep -Milliseconds 250
+             [uint32]$fgpid=0
+             [void][TestInput]::GetWindowThreadProcessId([TestInput]::GetForegroundWindow(),[ref]$fgpid)
+             if ($fgpid -ne $target) {throw "Zotero not foreground: $fgpid"}
+             Write-Output ('FOREGROUND: '+$parts[2]+' PID='+$target)
+           }
+           'right' {
+             $screen=[System.Windows.Forms.SystemInformation]::VirtualScreen
+             if (!$screen.Contains($X,$Y)) {throw "Off-screen coordinate $X,$Y"}
+             if (![TestInput]::SetCursorPos($X,$Y)) {throw 'Cannot move pointer'}
+             Start-Sleep -Milliseconds 100
+             [TestInput]::mouse_event(8,0,0,0,[UIntPtr]::Zero)
+             [TestInput]::mouse_event(16,0,0,0,[UIntPtr]::Zero)
+           }
+           'hover' {
+             $screen=[System.Windows.Forms.SystemInformation]::VirtualScreen
+             if (!$screen.Contains($X,$Y)) {throw "Off-screen coordinate $X,$Y"}
+             if (![TestInput]::SetCursorPos($X,$Y)) {throw 'Cannot move pointer'}
+           }
+           'left' {
+             $screen=[System.Windows.Forms.SystemInformation]::VirtualScreen
+             if (!$screen.Contains($X,$Y)) {throw "Off-screen coordinate $X,$Y"}
+             if (![TestInput]::SetCursorPos($X,$Y)) {throw 'Cannot move pointer'}
+             Start-Sleep -Milliseconds 100
+             [TestInput]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+             [TestInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+           }
+           'set' { [System.Windows.Forms.Clipboard]::SetText($Value) }
+           'capture' {
+             Add-Type -AssemblyName System.Drawing
+             $r=[System.Windows.Forms.SystemInformation]::VirtualScreen
+             $bitmap=New-Object System.Drawing.Bitmap($r.Width,$r.Height)
+             $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
+             $graphics.CopyFromScreen($r.X,$r.Y,0,0,$bitmap.Size)
+             $bitmap.Save($Value,[System.Drawing.Imaging.ImageFormat]::Png)
+             $graphics.Dispose();$bitmap.Dispose()
+           }
+           'get' { [Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([System.Windows.Forms.Clipboard]::GetText()))) }
+           default {throw "Unknown mode $Mode"}
+          }
+          '@ | Set-Content -LiteralPath .gui-input.ps1 -Encoding utf8
+          @'
+          const assert=require("node:assert/strict"), fs=require("node:fs"), os=require("node:os"), path=require("node:path"), crypto=require("node:crypto");
+          const {spawn,spawnSync}=require("node:child_process"), JSZip=require("jszip");
+          const root=fs.mkdtempSync(path.join(os.tmpdir(),"journalabbr-headed-"));
+          const readUI=fs.readFileSync(".gui-observer.js","utf8");
+          const profile=path.join(root,"profile"), data=path.join(root,"library");
+          const info=path.join(root,"ui.json");
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          function input(mode,...args){
+            const v=spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-STA","-ExecutionPolicy","Bypass","-File",path.resolve(".gui-input.ps1"),"-Mode",mode,...args.map(String)],{encoding:"utf8",timeout:20000,windowsHide:true});
+            if(v.error||v.status!==0) throw Error("Desktop "+mode+": "+(v.error||v.stderr||v.stdout));
+            return v.stdout.trim();
+          }
+          async function waitFor(test,label,seconds=30){
+            const deadline=Date.now()+seconds*1000;
+            while(Date.now()<deadline){
+              let state;
+              try{state=JSON.parse(fs.readFileSync(info,"utf8"));}catch{}
+              if(state?.error)throw Error(state.error+"\n"+state.stack);
+              if(state&&test(state))return state;
+              await sleep(250);
+            }
+            throw Error("Timed out: "+label+"; Last UI: "+(fs.existsSync(info)?fs.readFileSync(info,"utf8"):"no state"));
+          }
+          const pointArgs=p=>["-X",p.x,"-Y",p.y];
+          async function run(){
+            console.log(input("probe"));
+            fs.mkdirSync(path.join(profile,"extensions"),{recursive:true});fs.mkdirSync(data);
+            const prefs={"extensions.autoDisableScopes":0,"extensions.enabledScopes":1,"extensions.update.enabled":false,"app.update.auto":false,"extensions.zotero.useDataDir":true,"extensions.zotero.dataDir":data,"extensions.zoteroOpenOfficeIntegration.skipInstallation":true,"extensions.zoteroWinWordIntegration.skipInstallation":true,"extensions.zotero.debug.log":true,"extensions.zotero.debug.level":5,"intl.locale.requested":"en-US","layout.css.devPixelsPerPx":"1.0"};
+            fs.writeFileSync(path.join(profile,"user.js"),Object.entries(prefs).map(([k,v])=>"user_pref("+JSON.stringify(k)+", "+JSON.stringify(v)+");").join("\n"));
+            const build=".scaffold/build/";
+            const bytes=fs.readFileSync(build+"zotero-journalabbr.xpi");
+            const hash="sha512:"+crypto.createHash("sha512").update(bytes).digest("hex");
+            const update=JSON.parse(fs.readFileSync(build+"update.json"));
+            assert.equal(update.addons["journalabbr@zsc.com"].updates[0].update_hash,hash);
+            fs.writeFileSync(path.join(profile,"extensions","journalabbr@zsc.com.xpi"),bytes);
+            console.log("SOURCE_CANDIDATE_XPI",hash);
+            // Keep candidate manifest and product code identical; append only the test observer
+            // to the already-verified startup hook inside the ephemeral test copy.
+            const candidate=await JSZip.loadAsync(bytes,{checkCRC32:true});
+            const bootstrap=await candidate.file("bootstrap.js").async("string");
+            const start="  await Zotero.journalabbr.hooks.onStartup();";
+            assert.equal(bootstrap.split(start).length,2);
+            candidate.file("bootstrap.js",bootstrap.replace(start,start+"\n  void ("+readUI+")("+JSON.stringify(root)+");"));
+            // readUI is a function declaration; pass as expression without a trailing statement.
+            const observed=await candidate.generateAsync({type:"nodebuffer",compression:"DEFLATE"});
+            fs.writeFileSync(path.join(profile,"extensions","journalabbr@zsc.com.xpi"),observed);
+            console.log("TEST_ONLY_BOOTSTRAP_OBSERVER");
+            const logfile=path.join(root,"zotero.log"), fd=fs.openSync(logfile,"w");
+            const env={...process.env};delete env.MOZ_HEADLESS;
+            const child=spawn(process.env.ZOTERO_EXE,["-profile",profile,"-no-remote","-ZoteroDebugText"],{env,stdio:["ignore",fd,fd],windowsHide:false});
+            try{
+              let s=await waitFor(s=>s.row&&s.selected.length===1&&s.selected[0]===s.item,"visible selected fixture",100);
+              assert.equal(s.version,process.env.ZOTERO_VERSION);
+              console.log("HEADED_GUI",JSON.stringify(s));
+              console.log(input("activate","-Value",s.title));
+              const body="A. Chen and B. Wang, “Adaptive sensing in distributed systems,” IEEE Trans. Signal Process., vol. 73, no. 4, pp. 101–110, 2025.";
+              for(const mode of (s.version==="11.0"?["num","key"]:["num"])){
+                for(const style of ["style1","style2"]){
+                  const id=mode+"-"+style;
+                  const config=path.join(root,"case.json");
+                  fs.writeFileSync(config+".tmp",JSON.stringify({id,mode}));fs.renameSync(config+".tmp",config);
+                  s=await waitFor(s=>s.currentCase===id&&s.row&&!s.parent&&!s.style1&&!s.style2,"ready "+id);
+                  const offset=s.events.length;
+                  const sentinel="journalabbr-gui-"+id+"-sentinel";
+                  input("set","-Value",sentinel);
+                  // Calibrate the Windows pointer using the DOM-observed trusted mousemove.
+                  // Tooltip/progress and caption geometry can shift a headed window.
+                  let target={x:s.row.x,y:s.row.y};
+                  for (let attempt=0;attempt<4;attempt++) {
+                    const seq=s.pointer?.seq||0;
+                    input("hover",...pointArgs({x:target.x+1,y:target.y}));
+                    s=await waitFor(v=>v.pointer?.seq>seq && v.pointer.trusted,"trusted pointer move to fixture");
+                    if(s.pointer.onFixture) {target.x+=1;break;}
+                    const [rx,ry,rw,rh]=s.row.css;
+                    target={x:Math.round(target.x+1+(rx+rw/2-s.pointer.clientX)*s.dpr),y:Math.round(target.y+(ry+rh/2-s.pointer.clientY)*s.dpr)};
+                  }
+                  assert.ok(s.pointer?.onFixture,"The real Windows pointer has not reached the selected fixture");
+                  console.log("VERIFIED_POINTER",JSON.stringify({target,pointer:s.pointer}));
+                  input("right",...pointArgs(target));
+                  s=await waitFor(s=>s.parent&&s.events.slice(offset).some(e=>e.type==="contextmenu"&&e.trusted),"trusted right-click and export submenu");
+                  assert.ok(s.popupLabels.includes("Journalabbr"),"Missing localized Journalabbr menu");
+                  console.log("TRUSTED_RIGHT_CLICK",JSON.stringify(s.events.slice(offset)), "MENU_LABELS",JSON.stringify(s.popupLabels));
+                  input("hover",...pointArgs(s.parent));
+                  s=await waitFor(s=>s[style],"displayed "+style+" menu");
+                  input("left",...pointArgs(s[style]));
+                  const expected=(mode==="num"?"[1] ":"\\bibitem{chen2025sensing} ")+body;
+                  let clipboard="";
+                  for(let attempt=0;attempt<16;attempt++){
+                    clipboard=Buffer.from(input("get"),"base64").toString("utf8").replace(/\r\n/g,"\n");
+                    if(clipboard!==sentinel)break;
+                    await sleep(250);
+                  }
+                  assert.equal(clipboard,expected,"OS clipboard mismatch for "+id);
+                  s=await waitFor(s=>s.events.slice(offset).some(e=>e.type==="command"&&e.trusted&&e.label==="Copy ref. "+style+" to clipboard"),"trusted command "+id);
+                  console.log("GUI_CLIPBOARD_PASS",JSON.stringify({version:s.version,id,clipboard,events:s.events.slice(offset)}));
+                  await sleep(700);
+                }
+              }
+            }catch(e){try{input("capture","-Value",path.resolve("gui-failure.png"));}catch(capture){console.error(String(capture));}console.error("Last UI",fs.existsSync(info)?fs.readFileSync(info,"utf8"):"none");console.error(fs.readFileSync(logfile,"utf8").split("\n").filter(x=>/gui.qa|GUI_QA|error|exception|journalabbr@zsc|onStartup|Loading plugin/i.test(x)).slice(-100).join("\n"));throw e;}
+            finally{child.kill();fs.closeSync(fd);}
+          }
+          run().catch(e=>{console.error(e);process.exitCode=1});
+          '@ | Set-Content -LiteralPath .gui-run.cjs -Encoding utf8
+          node .gui-run.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload failure screenshot from isolated Windows test VM
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-failure-zotero-${{ matrix.zotero }}
+          path: gui-failure.png
+          if-no-files-found: ignore

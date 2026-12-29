@@ -664,7 +664,8 @@ class Selected {
       }
     }
     // 方式二: 忽略某些 html,直接返回 text
-    cslEngine.free();
+    // Zotero 11 uses a citeproc engine without free(); older engines may still need cleanup.
+    if (typeof cslEngine.free === "function") cslEngine.free();
     const newseparator = bibemptyline ? "\n\n" : "\n";
 
     //////// 最终的参考文献的处理 //////////
@@ -787,7 +788,8 @@ class Selected {
         // 根据关键词分割字符串
 
         if (!bib_arr || bib_arr.length !== 3) {
-          fianl_bib[i] = citestr_arr[i];
+          // Trim only the outer whitespace; preserve the original CSL content.
+          fianl_bib[i] = citestr_arr[i].trim();
           noActionCount.push(i);
         } else {
           fianl_bib[i] = StringUtil.handleBibtoFormat2(
@@ -806,7 +808,8 @@ class Selected {
       }
     }
     // 方式二: 忽略某些 html,直接返回 text
-    cslEngine.free();
+    // Zotero 11 uses a citeproc engine without free(); older engines may still need cleanup.
+    if (typeof cslEngine.free === "function") cslEngine.free();
     const newseparator = bibemptyline ? "\n\n" : "\n";
 
     //////// 最终的参考文献的处理 //////////
