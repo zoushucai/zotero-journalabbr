@@ -2,7 +2,7 @@ name: Windows graphical menu and system clipboard (Dot)
 on:
   push:
     branches: [dot/fix-zotero-11]
-    paths: ['.github/workflows/zotero11-gui.yml']
+    paths: ['.github/workflows/zotero11-gui.yml', 'addon/locale/en-US/addon.ftl', 'src/**', 'addon/manifest.json']
   workflow_dispatch:
 permissions:
   contents: read
@@ -255,6 +255,8 @@ jobs:
                   input("set","-Value",sentinel);
                   input("right",...pointArgs(s.row));
                   s=await waitFor(s=>s.parent&&s.events.slice(offset).some(e=>e.type==="contextmenu"&&e.trusted),"trusted right-click and export submenu");
+                  assert.ok(s.popupLabels.includes("Journalabbr"),"Missing localized Journalabbr menu");
+                  console.log("TRUSTED_RIGHT_CLICK",JSON.stringify(s.events.slice(offset)), "MENU_LABELS",JSON.stringify(s.popupLabels));
                   input("hover",...pointArgs(s.parent));
                   s=await waitFor(s=>s[style],"displayed "+style+" menu");
                   input("left",...pointArgs(s[style]));
