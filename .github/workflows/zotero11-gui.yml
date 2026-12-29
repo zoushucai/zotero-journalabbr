@@ -109,7 +109,7 @@ jobs:
           param([string]$Mode, [int]$X=0,[int]$Y=0,[string]$Value="",[int]$ProcessId=0)
           $ErrorActionPreference='Stop'
           Add-Type -AssemblyName System.Windows.Forms
-          Add-Type @'
+          Add-Type @"
           using System;
           using System.Runtime.InteropServices;
           public static class TestInput {
@@ -121,16 +121,16 @@ jobs:
            [DllImport("user32.dll")] public static extern IntPtr OpenInputDesktop(uint flags,bool inherit,uint access);
            [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr desktop);
           }
-          '@
+          "@
           [void][TestInput]::SetProcessDPIAware()
           switch ($Mode) {
            'probe' {
              $desk=[TestInput]::OpenInputDesktop(0,$false,1)
              if (![Environment]::UserInteractive -or $desk -eq [IntPtr]::Zero) { throw 'Windows runner has no unlocked interactive desktop' }
              [void][TestInput]::CloseDesktop($desk)
-             [Windows.Forms.Clipboard]::SetText('journalabbr-gui-probe')
-             if ([Windows.Forms.Clipboard]::GetText() -ne 'journalabbr-gui-probe') {throw 'System clipboard probe failed'}
-             Write-Output ('INTERACTIVE_DESKTOP: '+[Windows.Forms.SystemInformation]::VirtualScreen)
+             [System.Windows.Forms.Clipboard]::SetText('journalabbr-gui-probe')
+             if ([System.Windows.Forms.Clipboard]::GetText() -ne 'journalabbr-gui-probe') {throw 'System clipboard probe failed'}
+             Write-Output ('INTERACTIVE_DESKTOP: '+[System.Windows.Forms.SystemInformation]::VirtualScreen)
            }
            'activate' {
              $p=Get-Process -Id $ProcessId
@@ -143,7 +143,7 @@ jobs:
              Write-Output ('FOREGROUND: '+$p.MainWindowTitle)
            }
            'right' {
-             $screen=[Windows.Forms.SystemInformation]::VirtualScreen
+             $screen=[System.Windows.Forms.SystemInformation]::VirtualScreen
              if (!$screen.Contains($X,$Y)) {throw "Off-screen coordinate $X,$Y"}
              if (![TestInput]::SetCursorPos($X,$Y)) {throw 'Cannot move pointer'}
              Start-Sleep -Milliseconds 100
@@ -151,20 +151,20 @@ jobs:
              [TestInput]::mouse_event(16,0,0,0,[UIntPtr]::Zero)
            }
            'hover' {
-             $screen=[Windows.Forms.SystemInformation]::VirtualScreen
+             $screen=[System.Windows.Forms.SystemInformation]::VirtualScreen
              if (!$screen.Contains($X,$Y)) {throw "Off-screen coordinate $X,$Y"}
              if (![TestInput]::SetCursorPos($X,$Y)) {throw 'Cannot move pointer'}
            }
            'left' {
-             $screen=[Windows.Forms.SystemInformation]::VirtualScreen
+             $screen=[System.Windows.Forms.SystemInformation]::VirtualScreen
              if (!$screen.Contains($X,$Y)) {throw "Off-screen coordinate $X,$Y"}
              if (![TestInput]::SetCursorPos($X,$Y)) {throw 'Cannot move pointer'}
              Start-Sleep -Milliseconds 100
              [TestInput]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
              [TestInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
            }
-           'set' { [Windows.Forms.Clipboard]::SetText($Value) }
-           'get' { [Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText()))) }
+           'set' { [System.Windows.Forms.Clipboard]::SetText($Value) }
+           'get' { [Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([System.Windows.Forms.Clipboard]::GetText()))) }
            default {throw "Unknown mode $Mode"}
           }
           '@ | Set-Content -LiteralPath .gui-input.ps1 -Encoding utf8
