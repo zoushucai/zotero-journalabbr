@@ -139,14 +139,18 @@ jobs:
              Write-Output ('INTERACTIVE_DESKTOP: '+[System.Windows.Forms.SystemInformation]::VirtualScreen)
            }
            'activate' {
-             $p=Get-Process -Id $ProcessId
+             # zotero.exe may launch a new GUI process and exit. Locate the actual
+             # visible Zotero window rather than assuming the launcher PID.
+             $p = Get-Process -Name zotero -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'Zotero' } | Select-Object -First 1
+             if (!$p) { throw "No visible Zotero process found" }
+             $target = $p.Id
              $shell=New-Object -ComObject WScript.Shell
-             if (!$shell.AppActivate($ProcessId)) { throw "Cannot activate Zotero GUI ($($p.MainWindowTitle))" }
+             if (!$shell.AppActivate($target)) { throw "Cannot activate Zotero GUI ($($p.MainWindowTitle))" }
              Start-Sleep -Milliseconds 250
              [uint32]$fgpid=0
              [void][TestInput]::GetWindowThreadProcessId([TestInput]::GetForegroundWindow(),[ref]$fgpid)
-             if ($fgpid -ne $ProcessId) {throw "Zotero not foreground: $fgpid"}
-             Write-Output ('FOREGROUND: '+$p.MainWindowTitle)
+             if ($fgpid -ne $target) {throw "Zotero not foreground: $fgpid"}
+             Write-Output ('FOREGROUND: '+$p.MainWindowTitle+' PID='+$target)
            }
            'right' {
              $screen=[System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -238,7 +242,7 @@ jobs:
               let s=await waitFor(s=>s.row&&s.selected.length===1&&s.selected[0]===s.item,"visible selected fixture",100);
               assert.equal(s.version,process.env.ZOTERO_VERSION);
               console.log("HEADED_GUI",JSON.stringify(s));
-              console.log(input("activate","-ProcessId",child.pid));
+              console.log(input("activate"));
               const body="A. Chen and B. Wang, “Adaptive sensing in distributed systems,” IEEE Trans. Signal Process., vol. 73, no. 4, pp. 101–110, 2025.";
               for(const mode of (s.version==="11.0"?["num","key"]:["num"])){
                 for(const style of ["style1","style2"]){
