@@ -1,8 +1,6 @@
-name: Zotero 11 candidate and reference output validation (Dot)
+name: Windows functional and reference regression
 on:
-  push:
-    branches: [dot/fix-zotero-11]
-  workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -21,7 +19,10 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
-      - run: npm run build
+      - uses: actions/download-artifact@v4
+        with:
+          name: journalabbr-release-${{ github.sha }}
+          path: .scaffold/build
       - name: Verify package and run isolated Zotero smoke test
         shell: pwsh
         env:
@@ -344,7 +345,7 @@ jobs:
           const assert = require("node:assert/strict");
           const {spawn} = require("node:child_process");
           const JSZip = require("jszip");
-          async function install(bytes, label, expectedActive) {
+          async function install(bytes, label, expectedActive, expectedVersion = "0.7.17") {
             const root = fs.mkdtempSync(path.join(os.tmpdir(),"ja11-baseline-"));
             const profile = path.join(root,"profile"), data = path.join(root,"library");
             fs.mkdirSync(path.join(profile,"extensions"),{recursive:true}); fs.mkdirSync(data);
@@ -368,7 +369,7 @@ jobs:
                 if(!entry||!app)continue;
                 await wait(5000);
                 entry=JSON.parse(fs.readFileSync(path.join(profile,"extensions.json"),"utf8")).addons.find(x=>x.id==="journalabbr@zsc.com");
-                assert.ok(entry); assert.equal(entry.version,"0.7.17");
+                assert.ok(entry); assert.equal(entry.version,expectedVersion);
                 assert.ok(app.includes(process.env.ZOTERO_VERSION),"Unexpected app version: "+app);
                 console.log(JSON.stringify({label,zotero:process.env.ZOTERO_VERSION,active:entry.active,appDisabled:entry.appDisabled,version:entry.version}));
                 assert.equal(entry.active,expectedActive);
@@ -389,7 +390,7 @@ jobs:
             zip.file("manifest.json",JSON.stringify(manifest));
             const candidate=await zip.generateAsync({type:"nodebuffer",compression:"DEFLATE"});
             await install(candidate,"official release with only test compatibility cap changed",true);
-            await install(fs.readFileSync(".scaffold/build/zotero-journalabbr.xpi"),"unmodified built source candidate",true);
+            await install(fs.readFileSync(".scaffold/build/zotero-journalabbr.xpi"),"unmodified built source candidate",true,JSON.parse(fs.readFileSync("package.json","utf8")).version);
           })().catch(e=>{console.error(e);process.exitCode=1});
           '@ | Set-Content -LiteralPath .zotero11-baseline.cjs -Encoding utf8
           node .zotero11-baseline.cjs

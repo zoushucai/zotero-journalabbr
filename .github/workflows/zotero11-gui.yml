@@ -1,9 +1,6 @@
 name: Windows graphical menu and system clipboard (Dot)
 on:
-  push:
-    branches: [dot/fix-zotero-11]
-    paths: ['.github/workflows/zotero11-gui.yml', 'addon/locale/en-US/addon.ftl', 'src/**', 'addon/manifest.json']
-  workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -22,7 +19,10 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
-      - run: npm run build
+      - uses: actions/download-artifact@v4
+        with:
+          name: journalabbr-release-${{ github.sha }}
+          path: .scaffold/build
       - name: Real Windows right-click menu and system clipboard
         shell: pwsh
         env:

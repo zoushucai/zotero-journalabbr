@@ -1,36 +1,12 @@
-name: Release
-
+name: Version tag notice (no automatic publication)
 on:
   push:
     tags:
       - v**
-
 permissions:
-  contents: write
-
+  contents: read
 jobs:
-  release-it:
+  notice:
     runs-on: ubuntu-latest
-    env:
-      GITHUB_TOKEN: ${{ secrets.GitHub_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install deps
-        run: npm install
-
-      - name: Build
-        run: |
-          npm run build
-
-      - name: Release to GitHub
-        run: |
-          npm run release
-          sleep 1s
+      - run: echo "Use the Zotero compatibility and verified release workflow on main to publish after all Windows checks pass."
