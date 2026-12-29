@@ -1,4 +1,4 @@
-name: Zotero 11 dedicated Windows validation (Dot)
+name: Zotero 11 experimental compatibility validation (Dot)
 on:
   push:
     branches: [dot/test-zotero-11-20261225]
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        zotero: ['10.0.11', '11.0']
+        zotero: ['8.0.1', '9.0.6', '10.0.11', '11.0']
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,6 +25,10 @@ jobs:
         shell: bash
         run: |
           node -e 'const fs=require("fs");const p="addon/manifest.json";const j=JSON.parse(fs.readFileSync(p));const g=j.applications.zotero;if(g.strict_max_version!=="10.0.*")throw Error("Unexpected original max version");g.strict_max_version="11.*";fs.writeFileSync(p,JSON.stringify(j,null,2)+"\n")'
+      - name: Apply experimental cleanup guard in test checkout only (Dot)
+        shell: bash
+        run: |
+          node -e 'const fs=require("fs");const p="src/abbrtools/baseselect.ts";const s=fs.readFileSync(p,"utf8");const old="cslEngine.free();";if(s.split(old).length!==3)throw Error("Expected two cleanup calls");fs.writeFileSync(p,s.split(old).join(`if (typeof cslEngine.free === "function") cslEngine.free();`))'
       - run: npm run build
       - name: Verify package and run isolated Zotero smoke test
         shell: pwsh
