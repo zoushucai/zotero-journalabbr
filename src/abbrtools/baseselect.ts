@@ -788,7 +788,8 @@ class Selected {
         // 根据关键词分割字符串
 
         if (!bib_arr || bib_arr.length !== 3) {
-          fianl_bib[i] = citestr_arr[i];
+          // Trim only the outer whitespace; preserve the original CSL content.
+          fianl_bib[i] = citestr_arr[i].trim();
           noActionCount.push(i);
         } else {
           fianl_bib[i] = StringUtil.handleBibtoFormat2(
