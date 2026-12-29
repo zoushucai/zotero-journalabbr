@@ -1,13 +1,8 @@
-name: Zotero compatibility and verified release
+name: Zotero 11 dedicated Windows validation (Dot)
 on:
   push:
-    branches: [dot/fix-journalabbr-0716]
+    branches: [dot/test-zotero-11-20261225]
   workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish the current main version after Windows tests pass
-        type: boolean
-        default: false
 permissions:
   contents: read
 jobs:
@@ -17,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        zotero: ['8.0.1', '9.0.6', '10.0.8']
+        zotero: ['10.0.11', '11.0']
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,6 +21,10 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
+      - name: Set compatibility cap on ephemeral test checkout only
+        shell: bash
+        run: |
+          node -e 'const fs=require("fs");const p="addon/manifest.json";const j=JSON.parse(fs.readFileSync(p));const g=j.applications.zotero;if(g.strict_max_version!=="10.0.*")throw Error("Unexpected original max version");g.strict_max_version="11.*";fs.writeFileSync(p,JSON.stringify(j,null,2)+"\n")'
       - run: npm run build
       - name: Verify package and run isolated Zotero smoke test
         shell: pwsh
@@ -214,37 +213,75 @@ jobs:
           node .zotero-ci-smoke.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tests/issue-38-zotero.cjs
-  publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
-    needs: windows-smoke
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    concurrency:
-      group: journalabbr-stable-release
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci --ignore-scripts
-      - run: npm run build
-      - name: Publish the tested commit and update manifest
+
+      - name: Verify exact released XPI and manifest-only install on clean profiles
+        if: always()
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ZOTERO_VERSION: ${{ matrix.zotero }}
         run: |
-          set -euo pipefail
-          version=$(node -p 'require("./package.json").version')
-          [[ "$version" =~ ^[0-9]+.[0-9]+.[0-9]+$ ]]
-          tag="v$version"
-          if git rev-parse --verify "refs/tags/$tag" >/dev/null 2>&1; then
-            test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"
-          else
-            git tag "$tag" "$GITHUB_SHA"
-            git push origin "refs/tags/$tag"
-          fi
-          npm run release
+          $ErrorActionPreference = "Stop"
+          $dir = Join-Path $env:RUNNER_TEMP "zotero-$env:ZOTERO_VERSION"
+          $exe = Get-ChildItem $dir -Filter zotero.exe -Recurse | Select-Object -First 1
+          if (!$exe) { throw "Official Zotero executable not found" }
+          $env:ZOTERO_EXE = $exe.FullName
+          $env:BASELINE_XPI = Join-Path $env:RUNNER_TEMP "official-0.7.17.xpi"
+          Invoke-WebRequest "https://github.com/zoushucai/zotero-journalabbr/releases/download/v0.7.17/zotero-journalabbr.xpi" -OutFile $env:BASELINE_XPI
+          $actual = (Get-FileHash $env:BASELINE_XPI -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne "268101d82e7c3b595a6a00e7c8324522502dbad05640eaf7b8458a3727cb85ba") { throw "Published XPI hash mismatch: $actual" }
+          @'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const os = require("node:os");
+          const assert = require("node:assert/strict");
+          const {spawn} = require("node:child_process");
+          const JSZip = require("jszip");
+          async function install(bytes, label, expectedActive) {
+            const root = fs.mkdtempSync(path.join(os.tmpdir(),"ja11-baseline-"));
+            const profile = path.join(root,"profile"), data = path.join(root,"library");
+            fs.mkdirSync(path.join(profile,"extensions"),{recursive:true}); fs.mkdirSync(data);
+            const prefs = {"extensions.autoDisableScopes":0,"extensions.enabledScopes":1,"extensions.update.enabled":false,
+              "app.update.auto":false,"extensions.zotero.useDataDir":true,"extensions.zotero.dataDir":data,
+              "extensions.zoteroOpenOfficeIntegration.skipInstallation":true,"extensions.zoteroWinWordIntegration.skipInstallation":true,
+              "intl.locale.requested":"en-US","extensions.zotero.debug.log":true,"extensions.zotero.debug.level":5};
+            fs.writeFileSync(path.join(profile,"user.js"),Object.entries(prefs).map(([k,v])=>"user_pref("+JSON.stringify(k)+", "+JSON.stringify(v)+");").join("\n"));
+            fs.writeFileSync(path.join(profile,"extensions","journalabbr@zsc.com.xpi"),bytes);
+            const logPath=path.join(root,"zotero.log");
+            const f=fs.openSync(logPath,"w");
+            const child=spawn(process.env.ZOTERO_EXE,["-profile",profile,"-no-remote","-ZoteroDebugText"],{env:{...process.env,MOZ_HEADLESS:"1"},stdio:["ignore",f,f],windowsHide:true});
+            const wait=ms=>new Promise(r=>setTimeout(r,ms));
+            try {
+              for(let i=0;i<100;i++){
+                await wait(1000);
+                if(child.exitCode!==null) throw Error("Zotero exited: "+child.exitCode);
+                let entry, app;
+                try { entry=JSON.parse(fs.readFileSync(path.join(profile,"extensions.json"),"utf8")).addons.find(x=>x.id==="journalabbr@zsc.com");
+                  app=fs.readFileSync(path.join(profile,"compatibility.ini"),"utf8"); } catch {}
+                if(!entry||!app)continue;
+                await wait(5000);
+                entry=JSON.parse(fs.readFileSync(path.join(profile,"extensions.json"),"utf8")).addons.find(x=>x.id==="journalabbr@zsc.com");
+                assert.ok(entry); assert.equal(entry.version,"0.7.17");
+                assert.ok(app.includes(process.env.ZOTERO_VERSION),"Unexpected app version: "+app);
+                console.log(JSON.stringify({label,zotero:process.env.ZOTERO_VERSION,active:entry.active,appDisabled:entry.appDisabled,version:entry.version}));
+                assert.equal(entry.active,expectedActive);
+                assert.equal(entry.appDisabled,!expectedActive);
+                return;
+              }
+              throw Error("Timed out waiting for add-on manager");
+            } catch(e) { console.error(fs.readFileSync(logPath,"utf8").split("\n").slice(-35).join("\n")); throw e; }
+            finally { child.kill(); await wait(1500); fs.closeSync(f); }
+          }
+          (async()=>{
+            const bytes=fs.readFileSync(process.env.BASELINE_XPI);
+            await install(bytes,"exact official release",process.env.ZOTERO_VERSION!=="11.0");
+            const zip=await JSZip.loadAsync(bytes,{checkCRC32:true});
+            const manifest=JSON.parse(await zip.file("manifest.json").async("string"));
+            const g=manifest.applications.zotero;
+            assert.equal(g.strict_max_version,"10.0.*");g.strict_max_version="11.*";
+            zip.file("manifest.json",JSON.stringify(manifest));
+            const candidate=await zip.generateAsync({type:"nodebuffer",compression:"DEFLATE"});
+            await install(candidate,"official release with only test compatibility cap changed",true);
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          '@ | Set-Content -LiteralPath .zotero11-baseline.cjs -Encoding utf8
+          node .zotero11-baseline.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
