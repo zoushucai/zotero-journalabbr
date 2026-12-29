@@ -77,6 +77,11 @@ jobs:
               await wait(()=>pane.getSelectedItems().some(i=>i.id===item.id),"fixture selection");
               await IOUtils.writeJSON(infoPath,{stage:"fixture selected"});
               const events = [];
+              let pointer = null, pointerSeq = 0;
+              doc.addEventListener("mousemove",e=>{
+                const target=e.target?.closest?.(".row");
+                pointer={seq:++pointerSeq,clientX:e.clientX,clientY:e.clientY,trusted:e.isTrusted,onFixture:Boolean(target?.textContent.includes(title)&&target?.classList.contains("selected"))};
+              },true);
               for(const type of ["contextmenu","command"]) doc.addEventListener(type, e=>{
                 const label=e.target?.getAttribute?.("label") || "";
                 if(type==="contextmenu" || /Copy ref\. style[12]/i.test(label)) events.push({type,label,trusted:e.isTrusted});
@@ -103,7 +108,7 @@ jobs:
                 const parent=menu("menu","Journalabbr export");
                 const style1=menu("menuitem","Copy ref. style1 to clipboard");
                 const style2=menu("menuitem","Copy ref. style2 to clipboard");
-                await IOUtils.writeJSON(infoPath,{version:Zotero.version,currentCase,row:point(row),parent:point(parent),style1:point(style1),style2:point(style2),events:events.slice(-20),selected:pane.getSelectedItems().map(i=>i.id),item:item.id,dpr:win.devicePixelRatio,window:[win.screenX,win.screenY,win.outerWidth,win.outerHeight],popupLabels:[...doc.querySelectorAll("menupopup")].filter(p=>p.state==="open").flatMap(p=>[...p.children].map(e=>e.getAttribute("label"))).filter(Boolean)}, {tmpPath:infoPath+".tmp"});
+                await IOUtils.writeJSON(infoPath,{version:Zotero.version,currentCase,row:point(row),parent:point(parent),style1:point(style1),style2:point(style2),events:events.slice(-20),pointer,selected:pane.getSelectedItems().map(i=>i.id),item:item.id,dpr:win.devicePixelRatio,window:[win.screenX,win.screenY,win.outerWidth,win.outerHeight],popupLabels:[...doc.querySelectorAll("menupopup")].filter(p=>p.state==="open").flatMap(p=>[...p.children].map(e=>e.getAttribute("label"))).filter(Boolean)}, {tmpPath:infoPath+".tmp"});
                 await Zotero.Promise.delay(200);
               }
             } catch(e) {
@@ -141,8 +146,12 @@ jobs:
            'activate' {
              # zotero.exe may launch a new GUI process and exit. Locate the actual
              # visible Zotero window rather than assuming the launcher PID.
-             $p = Get-Process -Name zotero -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'Zotero' } | Select-Object -First 1
-             if (!$p) { throw "No visible Zotero process found" }
+             $p=$null
+             for($i=0;$i -lt 30 -and !$p;$i++){
+               $p=Get-Process -Name 'zotero*' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'Zotero' } | Select-Object -First 1
+               if (!$p) { Start-Sleep -Milliseconds 350 }
+             }
+             if (!$p) { throw "No visible Zotero process found after waiting" }
              $target = $p.Id
              $shell=New-Object -ComObject WScript.Shell
              if (!$shell.AppActivate($target)) { throw "Cannot activate Zotero GUI ($($p.MainWindowTitle))" }
@@ -253,7 +262,20 @@ jobs:
                   const offset=s.events.length;
                   const sentinel="journalabbr-gui-"+id+"-sentinel";
                   input("set","-Value",sentinel);
-                  input("right",...pointArgs(s.row));
+                  // Calibrate the Windows pointer using the DOM-observed trusted mousemove.
+                  // Tooltip/progress and caption geometry can shift a headed window.
+                  let target={x:s.row.x,y:s.row.y};
+                  for (let attempt=0;attempt<4;attempt++) {
+                    const seq=s.pointer?.seq||0;
+                    input("hover",...pointArgs({x:target.x+1,y:target.y}));
+                    s=await waitFor(v=>v.pointer?.seq>seq && v.pointer.trusted,"trusted pointer move to fixture");
+                    if(s.pointer.onFixture) {target.x+=1;break;}
+                    const [rx,ry,rw,rh]=s.row.css;
+                    target={x:Math.round(target.x+1+(rx+rw/2-s.pointer.clientX)*s.dpr),y:Math.round(target.y+(ry+rh/2-s.pointer.clientY)*s.dpr)};
+                  }
+                  assert.ok(s.pointer?.onFixture,"The real Windows pointer has not reached the selected fixture");
+                  console.log("VERIFIED_POINTER",JSON.stringify({target,pointer:s.pointer}));
+                  input("right",...pointArgs(target));
                   s=await waitFor(s=>s.parent&&s.events.slice(offset).some(e=>e.type==="contextmenu"&&e.trusted),"trusted right-click and export submenu");
                   assert.ok(s.popupLabels.includes("Journalabbr"),"Missing localized Journalabbr menu");
                   console.log("TRUSTED_RIGHT_CLICK",JSON.stringify(s.events.slice(offset)), "MENU_LABELS",JSON.stringify(s.popupLabels));
