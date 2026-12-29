@@ -39,8 +39,8 @@ jobs:
           $env:ZOTERO_EXE = $exe.FullName
           @'
           async function readGUI(root) {
-            const infoPath = PathUtils.join(root, "ui.json");
-            const configPath = PathUtils.join(root, "case.json");
+            const infoPath = root + "\\ui.json";
+            const configPath = root + "\\case.json";
             const title = "Adaptive sensing in distributed systems";
             const wait = async (fn, name) => {
               for (let i = 0; i < 240; i++) {
@@ -51,12 +51,17 @@ jobs:
               throw Error("Timed out: " + name);
             };
             try {
+              Zotero.debug("GUI_QA observer started");
+              await IOUtils.writeJSON(infoPath,{stage:"observer startup"});
               await Zotero.initializationPromise;
               await Zotero.uiReadyPromise;
+              await IOUtils.writeJSON(infoPath,{stage:"UI ready"});
               const pane = await wait(() => Zotero.getActiveZoteroPane()?.collectionsView?.itemTreeView && Zotero.getActiveZoteroPane(), "library UI");
+              await IOUtils.writeJSON(infoPath,{stage:"library view ready"});
               const win = Zotero.getMainWindows()[0];
               const doc = win.document;
               await wait(() => Zotero.MenuManager._menuManager.getCustomMenuOptions("main/library/item").filter(x=>x.pluginID==="journalabbr@zsc.com").length===2, "candidate menus");
+              await IOUtils.writeJSON(infoPath,{stage:"candidate menus registered"});
               await Zotero.Styles.init();
               Zotero.Prefs.set("export.quickCopy.setting", "bibliography=http://www.zotero.org/styles/ieee");
               Zotero.Prefs.set("journalabbr.sortoptions", "originid");
@@ -70,6 +75,7 @@ jobs:
               await item.saveTx();
               await pane.selectItem(item.id);
               await wait(()=>pane.getSelectedItems().some(i=>i.id===item.id),"fixture selection");
+              await IOUtils.writeJSON(infoPath,{stage:"fixture selected"});
               const events = [];
               for(const type of ["contextmenu","command"]) doc.addEventListener(type, e=>{
                 const label=e.target?.getAttribute?.("label") || "";
@@ -246,7 +252,7 @@ jobs:
                   await sleep(700);
                 }
               }
-            }catch(e){console.error("Last UI",fs.existsSync(info)?fs.readFileSync(info,"utf8"):"none");console.error(fs.readFileSync(logfile,"utf8").split("\n").slice(-50).join("\n"));throw e;}
+            }catch(e){console.error("Last UI",fs.existsSync(info)?fs.readFileSync(info,"utf8"):"none");console.error(fs.readFileSync(logfile,"utf8").split("\n").filter(x=>/gui.qa|GUI_QA|error|exception|journalabbr/i.test(x)).slice(-100).join("\n"));throw e;}
             finally{child.kill();fs.closeSync(fd);}
           }
           run().catch(e=>{console.error(e);process.exitCode=1});
