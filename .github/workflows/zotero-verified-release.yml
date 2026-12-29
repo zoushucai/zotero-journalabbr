@@ -124,6 +124,27 @@ jobs:
               helpers.Basefun.getDir = async () => csv;
               await invoke(/^export csv$/i);
               check((await IOUtils.readUTF8(csv)).includes('Synthetic regression article'), 'CSV missing test item');
+              const describeError = error => ({error: String(error), stack: error?.stack});
+              const details = {quickCopy: Zotero.Prefs.get('export.quickCopy.setting')};
+              let diagnosticEngine;
+              try {
+                diagnosticEngine = helpers.Basefun.getQuickCopyFormat2();
+                details.engine = {
+                  type: diagnosticEngine?.constructor?.name,
+                  free: typeof diagnosticEngine?.free,
+                  setOutputFormat: typeof diagnosticEngine?.setOutputFormat,
+                  updateItems: typeof diagnosticEngine?.updateItems,
+                };
+                details.nativeBibliography = Zotero.Cite.makeFormattedBibliographyOrCitationList(diagnosticEngine, [article], 'text');
+              } catch (e) { details.nativeError = describeError(e); }
+              finally { if (typeof diagnosticEngine?.free === 'function') diagnosticEngine.free(); }
+              for (const method of ['getbibliography1', 'getbibliography2']) {
+                try {
+                  const r = await helpers.Selected[method]();
+                  details[method] = {selectCount:r?.selectCount, successCount:r?.successCount, strinfo:r?.strinfo};
+                } catch (e) { details[method] = describeError(e); }
+              }
+              await IOUtils.writeJSON(report + '.diagnostics.json', details);
               const copies = [];
               helpers.BasicExampleFactory.copyToClipboard = async value => copies.push(value);
               for (const format of [/Copy ref\. style1/i, /Copy ref\. style2/i]) {
@@ -166,7 +187,7 @@ jobs:
             const end = bundle.lastIndexOf('})();');
             assert.ok(end>0,'Could not find bundle closure');
             xpi.file(bundleName,bundle.slice(0,end)+
-              '  Zotero.journalabbr.__smoke = {Basefun, BasicExampleFactory};\n'+bundle.slice(end));
+              '  Zotero.journalabbr.__smoke = {Basefun, BasicExampleFactory, Selected};\n'+bundle.slice(end));
             const report = path.join(root,'result.json');
             const load = '  Services.scriptloader.loadSubScript(';
             const start = '  await Zotero.journalabbr.hooks.onStartup();';
@@ -194,6 +215,7 @@ jobs:
                 if(fs.existsSync(report)) {
                   const result=JSON.parse(fs.readFileSync(report));
                   console.log(JSON.stringify(result,null,2));
+                  if (fs.existsSync(report + ".diagnostics.json")) console.log("BIBLIOGRAPHY DIAGNOSTICS:", fs.readFileSync(report + ".diagnostics.json", "utf8"));
                   assert.equal(result.version,process.env.ZOTERO_VERSION);
                   assert.ok(!result.error,result.error);
                   assert.equal(result.checks.length,4);
@@ -211,8 +233,10 @@ jobs:
           run().catch(error=>{console.error(error);process.exitCode=1;});
           '@ | Set-Content -LiteralPath .zotero-ci-smoke.cjs -Encoding utf8
           node .zotero-ci-smoke.cjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $smokeExit = $LASTEXITCODE
           node tests/issue-38-zotero.cjs
+          $issue38Exit = $LASTEXITCODE
+          if ($smokeExit -ne 0 -or $issue38Exit -ne 0) { exit 1 }
 
       - name: Verify exact released XPI and manifest-only install on clean profiles
         if: always()
