@@ -170,6 +170,15 @@ jobs:
              [TestInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
            }
            'set' { [System.Windows.Forms.Clipboard]::SetText($Value) }
+           'capture' {
+             Add-Type -AssemblyName System.Drawing
+             $r=[System.Windows.Forms.SystemInformation]::VirtualScreen
+             $bitmap=New-Object System.Drawing.Bitmap($r.Width,$r.Height)
+             $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
+             $graphics.CopyFromScreen($r.X,$r.Y,0,0,$bitmap.Size)
+             $bitmap.Save($Value,[System.Drawing.Imaging.ImageFormat]::Png)
+             $graphics.Dispose();$bitmap.Dispose()
+           }
            'get' { [Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([System.Windows.Forms.Clipboard]::GetText()))) }
            default {throw "Unknown mode $Mode"}
           }
@@ -210,12 +219,18 @@ jobs:
             const update=JSON.parse(fs.readFileSync(build+"update.json"));
             assert.equal(update.addons["journalabbr@zsc.com"].updates[0].update_hash,hash);
             fs.writeFileSync(path.join(profile,"extensions","journalabbr@zsc.com.xpi"),bytes);
-            console.log("UNMODIFIED_CANDIDATE_XPI",hash);
-            // A separate test-only observer add-on creates synthetic data and reports visible geometry/events.
-            const observer=new JSZip();
-            observer.file("manifest.json",JSON.stringify({manifest_version:2,name:"Journalabbr GUI QA observer",version:"1.0",applications:{zotero:{id:"gui-qa@journalabbr.test",strict_min_version:"8.0",strict_max_version:"11.*"}}}));
-            observer.file("bootstrap.js",readUI+"\nfunction startup(){ void readGUI("+JSON.stringify(root)+"); }\nfunction shutdown(){}\nfunction install(){}\nfunction uninstall(){}\n");
-            fs.writeFileSync(path.join(profile,"extensions","gui-qa@journalabbr.test.xpi"),await observer.generateAsync({type:"nodebuffer"}));
+            console.log("SOURCE_CANDIDATE_XPI",hash);
+            // Keep candidate manifest and product code identical; append only the test observer
+            // to the already-verified startup hook inside the ephemeral test copy.
+            const candidate=await JSZip.loadAsync(bytes,{checkCRC32:true});
+            const bootstrap=await candidate.file("bootstrap.js").async("string");
+            const start="  await Zotero.journalabbr.hooks.onStartup();";
+            assert.equal(bootstrap.split(start).length,2);
+            candidate.file("bootstrap.js",bootstrap.replace(start,start+"\n  void ("+readUI+")("+JSON.stringify(root)+");"));
+            // readUI is a function declaration; pass as expression without a trailing statement.
+            const observed=await candidate.generateAsync({type:"nodebuffer",compression:"DEFLATE"});
+            fs.writeFileSync(path.join(profile,"extensions","journalabbr@zsc.com.xpi"),observed);
+            console.log("TEST_ONLY_BOOTSTRAP_OBSERVER");
             const logfile=path.join(root,"zotero.log"), fd=fs.openSync(logfile,"w");
             const env={...process.env};delete env.MOZ_HEADLESS;
             const child=spawn(process.env.ZOTERO_EXE,["-profile",profile,"-no-remote","-ZoteroDebugText"],{env,stdio:["ignore",fd,fd],windowsHide:false});
@@ -252,10 +267,17 @@ jobs:
                   await sleep(700);
                 }
               }
-            }catch(e){console.error("Last UI",fs.existsSync(info)?fs.readFileSync(info,"utf8"):"none");console.error(fs.readFileSync(logfile,"utf8").split("\n").filter(x=>/gui.qa|GUI_QA|error|exception|journalabbr/i.test(x)).slice(-100).join("\n"));throw e;}
+            }catch(e){try{input("capture","-Value",path.resolve("gui-failure.png"));}catch(capture){console.error(String(capture));}console.error("Last UI",fs.existsSync(info)?fs.readFileSync(info,"utf8"):"none");console.error(fs.readFileSync(logfile,"utf8").split("\n").filter(x=>/gui.qa|GUI_QA|error|exception|journalabbr@zsc|onStartup|Loading plugin/i.test(x)).slice(-100).join("\n"));throw e;}
             finally{child.kill();fs.closeSync(fd);}
           }
           run().catch(e=>{console.error(e);process.exitCode=1});
           '@ | Set-Content -LiteralPath .gui-run.cjs -Encoding utf8
           node .gui-run.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload failure screenshot from isolated Windows test VM
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-failure-zotero-${{ matrix.zotero }}
+          path: gui-failure.png
+          if-no-files-found: ignore
