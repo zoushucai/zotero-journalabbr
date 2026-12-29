@@ -664,7 +664,8 @@ class Selected {
       }
     }
     // 方式二: 忽略某些 html,直接返回 text
-    cslEngine.free();
+    // Zotero 11 uses a citeproc engine without free(); older engines may still need cleanup.
+    if (typeof cslEngine.free === "function") cslEngine.free();
     const newseparator = bibemptyline ? "\n\n" : "\n";
 
     //////// 最终的参考文献的处理 //////////
@@ -806,7 +807,8 @@ class Selected {
       }
     }
     // 方式二: 忽略某些 html,直接返回 text
-    cslEngine.free();
+    // Zotero 11 uses a citeproc engine without free(); older engines may still need cleanup.
+    if (typeof cslEngine.free === "function") cslEngine.free();
     const newseparator = bibemptyline ? "\n\n" : "\n";
 
     //////// 最终的参考文献的处理 //////////
